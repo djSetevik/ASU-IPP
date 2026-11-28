@@ -54,6 +54,12 @@
             <Border DockPanel.Dock="Top" Background="#C0C0C0" Padding="5,3"
                     BorderBrush="#808080" BorderThickness="0,0,0,1">
                 <DockPanel>
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,10,0">
+                        <ComboBox x:Name="PeriodCombo" MinWidth="165" DisplayMemberPath="DisplayName"
+                                  SelectedValuePath="PeriodId" SelectionChanged="Period_Changed"/>
+                        <Button Content="Новый семестр" Margin="5,0,0,0" Padding="6,3"
+                                Click="AddPeriod_Click"/>
+                    </StackPanel>
                     <!-- Масштаб справа -->
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="Масштаб:" VerticalAlignment="Center" Margin="0,0,5,0" FontSize="11"/>

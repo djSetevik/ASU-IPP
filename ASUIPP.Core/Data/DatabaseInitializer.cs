@@ -1,4 +1,6 @@
 ﻿using Dapper;
+using ASUIPP.Core.Data.Repositories;
+using ASUIPP.Core.Models;
 
 namespace ASUIPP.Core.Data
 {
@@ -93,7 +95,7 @@ namespace ASUIPP.Core.Data
             // Версия схемы для будущих миграций
             EnsureSetting("SchemaVersion", "1");
 
-                    db.Execute(@"
+            db.Execute(@"
             CREATE TABLE IF NOT EXISTS AcademicPeriods (
                 PeriodId INTEGER PRIMARY KEY AUTOINCREMENT,
                 YearStart INTEGER NOT NULL,
@@ -101,8 +103,28 @@ namespace ASUIPP.Core.Data
                 UNIQUE(YearStart, Semester)
             )");
 
-            try { db.Execute("ALTER TABLE PlannedWorks ADD COLUMN PeriodId INTEGER DEFAULT 0"); }
-            catch { }
+            var settings = new SettingsRepository(_context);
+            var previousPeriod = AcademicPeriod.Parse(settings.Get("SemesterYear"), settings.Get("SemesterNumber"));
+            using (var transaction = db.BeginTransaction())
+            {
+                if (db.ExecuteScalar<int>("SELECT COUNT(*) FROM pragma_table_info('PlannedWorks') WHERE name = 'PeriodId'", transaction: transaction) == 0)
+                    db.Execute("ALTER TABLE PlannedWorks ADD COLUMN PeriodId INTEGER NOT NULL DEFAULT 0", transaction: transaction);
+
+                db.Execute("CREATE INDEX IF NOT EXISTS IX_PlannedWorks_TeacherPeriod ON PlannedWorks(TeacherId, PeriodId)", transaction: transaction);
+
+                if (db.ExecuteScalar<string>("SELECT Value FROM Settings WHERE Key = 'SchemaVersion'", transaction: transaction) == "1")
+                {
+                    if (previousPeriod != null)
+                    {
+                        var period = new AcademicPeriodRepository(_context).GetOrCreate(previousPeriod.YearStart, previousPeriod.Semester, transaction);
+                        db.Execute("UPDATE PlannedWorks SET PeriodId = @PeriodId WHERE COALESCE(PeriodId, 0) = 0", period, transaction);
+                    }
+
+                    db.Execute("UPDATE Settings SET Value = '2' WHERE Key = 'SchemaVersion'", transaction: transaction);
+                }
+
+                transaction.Commit();
+            }
         }
 
         private void EnsureSetting(string key, string value)

@@ -56,26 +56,26 @@ namespace ASUIPP.Core.Data.Repositories
             return works;
         }
 
-        public List<PlannedWork> GetUpcomingByTeacher(string teacherId, int daysAhead = 30)
+        public List<PlannedWork> GetUpcomingByTeacher(string teacherId, int daysAhead = 30, int? periodId = null)
         {
             var db = _context.GetConnection();
-            var now = DateTime.Today.ToString("o");
             var limit = DateTime.Today.AddDays(daysAhead).ToString("o");
 
             var works = db.Query<PlannedWork>(@"
                 SELECT * FROM PlannedWorks
                 WHERE TeacherId = @TeacherId
+                  AND (@PeriodId IS NULL OR COALESCE(PeriodId, 0) = @PeriodId)
                   AND DueDate IS NOT NULL
                   AND DueDate <= @Limit
                   AND Status IN (0, 1)
                 ORDER BY DueDate",
-                new { TeacherId = teacherId, Limit = limit }).ToList();
+                new { TeacherId = teacherId, Limit = limit, PeriodId = periodId }).ToList();
 
             FillAttachedFiles(works);
             return works;
         }
 
-        public List<PlannedWork> GetOverdueByTeacher(string teacherId)
+        public List<PlannedWork> GetOverdueByTeacher(string teacherId, int? periodId = null)
         {
             var db = _context.GetConnection();
             var now = DateTime.Today.ToString("o");
@@ -83,11 +83,12 @@ namespace ASUIPP.Core.Data.Repositories
             var works = db.Query<PlannedWork>(@"
                 SELECT * FROM PlannedWorks
                 WHERE TeacherId = @TeacherId
+                  AND (@PeriodId IS NULL OR COALESCE(PeriodId, 0) = @PeriodId)
                   AND DueDate IS NOT NULL
                   AND DueDate < @Now
                   AND Status IN (0, 1)
                 ORDER BY DueDate",
-                new { TeacherId = teacherId, Now = now }).ToList();
+                new { TeacherId = teacherId, Now = now, PeriodId = periodId }).ToList();
 
             FillAttachedFiles(works);
             return works;
@@ -99,9 +100,9 @@ namespace ASUIPP.Core.Data.Repositories
             work.UpdatedAt = DateTime.Now;
             db.Execute(@"
                 INSERT INTO PlannedWorks
-                (WorkId, TeacherId, SectionId, ItemId, WorkName, Points, DueDate, Status, CreatedAt, UpdatedAt)
+                (WorkId, TeacherId, SectionId, ItemId, WorkName, Points, DueDate, Status, CreatedAt, UpdatedAt, PeriodId)
                 VALUES
-                (@WorkId, @TeacherId, @SectionId, @ItemId, @WorkName, @Points, @DueDate, @Status, @CreatedAt, @UpdatedAt)",
+                (@WorkId, @TeacherId, @SectionId, @ItemId, @WorkName, @Points, @DueDate, @Status, @CreatedAt, @UpdatedAt, @PeriodId)",
                 work);
         }
 
@@ -117,6 +118,7 @@ namespace ASUIPP.Core.Data.Repositories
                     Points = @Points,
                     DueDate = @DueDate,
                     Status = @Status,
+                    PeriodId = @PeriodId,
                     UpdatedAt = @UpdatedAt
                 WHERE WorkId = @WorkId", work);
         }
@@ -189,20 +191,35 @@ namespace ASUIPP.Core.Data.Repositories
                 new { WorkId = workId });
         }
 
-        public List<PlannedWork> GetByTeacherAndPeriod(string teacherId, int periodId)
+        public bool HasUnassignedWorks()
+        {
+            return _context.GetConnection().ExecuteScalar<bool>(
+                "SELECT EXISTS(SELECT 1 FROM PlannedWorks WHERE COALESCE(PeriodId, 0) = 0)");
+        }
+
+        public List<PlannedWork> GetByTeacherAndPeriod(string teacherId, int periodId, bool includeFiles = true)
         {
             var db = _context.GetConnection();
-            return db.Query<PlannedWork>(
-                "SELECT * FROM PlannedWorks WHERE TeacherId = @TeacherId AND (PeriodId = @PeriodId OR PeriodId = 0)",
+            var works = db.Query<PlannedWork>(
+                @"SELECT * FROM PlannedWorks
+                  WHERE TeacherId = @TeacherId AND (PeriodId = @PeriodId OR (@PeriodId = 0 AND PeriodId IS NULL))
+                  ORDER BY SectionId, ItemId",
                 new { TeacherId = teacherId, PeriodId = periodId }).ToList();
+            if (includeFiles) FillAttachedFiles(works);
+            return works;
         }
 
         public List<PlannedWork> GetByTeacherSectionAndPeriod(string teacherId, int sectionId, int periodId)
         {
             var db = _context.GetConnection();
-            return db.Query<PlannedWork>(
-                "SELECT * FROM PlannedWorks WHERE TeacherId = @TeacherId AND SectionId = @SectionId AND (PeriodId = @PeriodId OR PeriodId = 0)",
+            var works = db.Query<PlannedWork>(
+                @"SELECT * FROM PlannedWorks
+                  WHERE TeacherId = @TeacherId AND SectionId = @SectionId
+                    AND (PeriodId = @PeriodId OR (@PeriodId = 0 AND PeriodId IS NULL))
+                  ORDER BY ItemId",
                 new { TeacherId = teacherId, SectionId = sectionId, PeriodId = periodId }).ToList();
+            FillAttachedFiles(works);
+            return works;
         }
         public void InsertOrUpdate(WorkItem item)
         {

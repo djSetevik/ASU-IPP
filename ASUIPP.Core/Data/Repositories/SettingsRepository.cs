@@ -1,5 +1,6 @@
 ﻿using ASUIPP.Core.Models;
 using Dapper;
+using System;
 
 namespace ASUIPP.Core.Data.Repositories
 {
@@ -42,6 +43,25 @@ namespace ASUIPP.Core.Data.Repositories
                 ReferenceFilePath = Get("ReferenceFilePath")
             };
         }
+
+        public AcademicPeriod GetActivePeriod()
+        {
+            var periods = new AcademicPeriodRepository(_context);
+            if (int.TryParse(Get("ActivePeriodId"), out int periodId))
+            {
+                if (periodId == 0) return new AcademicPeriod();
+                var selected = periods.GetById(periodId);
+                if (selected != null) return selected;
+            }
+
+            var period = AcademicPeriod.Parse(Get("SemesterYear"), Get("SemesterNumber"))
+                ?? AcademicPeriod.Current(DateTime.Today);
+            var active = periods.GetOrCreate(period.YearStart, period.Semester);
+            SetActivePeriod(active.PeriodId);
+            return active;
+        }
+
+        public void SetActivePeriod(int periodId) => Set("ActivePeriodId", periodId.ToString());
 
         public void SaveAppSettings(AppSettings settings)
         {

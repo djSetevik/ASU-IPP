@@ -30,6 +30,7 @@ namespace ASUIPP.App.ViewModels
         private readonly string _currentTeacherId;
         private readonly TeacherRepository _teacherRepo;
         private readonly WorkRepository _workRepo;
+        private readonly SettingsRepository _settingsRepo;
 
         public ObservableCollection<TeacherListItem> Teachers { get; }
             = new ObservableCollection<TeacherListItem>();
@@ -70,6 +71,7 @@ namespace ASUIPP.App.ViewModels
             _currentTeacherId = currentTeacherId;
             _teacherRepo = new TeacherRepository(dbContext);
             _workRepo = new WorkRepository(dbContext);
+            _settingsRepo = new SettingsRepository(dbContext);
 
             var current = _teacherRepo.GetById(_currentTeacherId);
             WelcomeName = current?.FullName ?? current?.ShortName ?? "";
@@ -80,25 +82,37 @@ namespace ASUIPP.App.ViewModels
             {
                 try
                 {
+                    var period = _settingsRepo.GetActivePeriod();
+                    if (period.PeriodId == 0)
+                    {
+                        System.Windows.MessageBox.Show("Для сводного отчёта выберите учебный семестр.", "АСУИПП");
+                        return;
+                    }
+
+                    var templatePath = _settingsRepo.Get("ReferenceFilePath");
+                    if (!System.IO.File.Exists(templatePath))
+                    {
+                        var template = new Microsoft.Win32.OpenFileDialog
+                        {
+                            Title = "Выберите исходную таблицу показателей",
+                            Filter = "Excel (*.xls)|*.xls"
+                        };
+                        if (template.ShowDialog() != true) return;
+                        templatePath = template.FileName;
+                    }
+
                     var dialog = new Microsoft.Win32.SaveFileDialog
                     {
                         Title = "Сохранить сводный отчёт",
-                        Filter = "Excel (*.xlsx)|*.xlsx",
-                        FileName = $"Сводный_отчёт_{DateTime.Now:yyyy-MM-dd}.xlsx"
+                        Filter = "Excel (*.xls)|*.xls",
+                        DefaultExt = ".xls",
+                        FileName = $"Сводный_отчёт_{period.AcademicYear}_{period.Semester}_семестр.xls"
                     };
                     if (dialog.ShowDialog() != true) return;
 
                     var reportService = new Core.Services.ReportService(_dbContext);
-                    var dir = System.IO.Path.GetDirectoryName(dialog.FileName);
-                    var filePath = reportService.GenerateSummaryReport(dir);
-
-                    if (filePath != dialog.FileName && System.IO.File.Exists(filePath))
-                    {
-                        if (System.IO.File.Exists(dialog.FileName))
-                            System.IO.File.Delete(dialog.FileName);
-                        System.IO.File.Move(filePath, dialog.FileName);
-                        filePath = dialog.FileName;
-                    }
+                    var filePath = reportService.GenerateSummaryReport(dialog.FileName, templatePath);
+                    _settingsRepo.Set("ReferenceFilePath", templatePath);
 
                     var result = System.Windows.MessageBox.Show(
                         $"Сводный отчёт сохранён:\n{filePath}\n\nОткрыть?",
@@ -120,6 +134,7 @@ namespace ASUIPP.App.ViewModels
 
         public void LoadTeachers()
         {
+            int periodId = _settingsRepo.GetActivePeriod().PeriodId;
             var teachers = _teacherRepo.GetAll();
             var refRepo = new ReferenceRepository(_dbContext);
             var sections = refRepo.GetAllSections();
@@ -128,7 +143,7 @@ namespace ASUIPP.App.ViewModels
 
             foreach (var t in teachers)
             {
-                var works = _workRepo.GetByTeacher(t.TeacherId);
+                var works = _workRepo.GetByTeacherAndPeriod(t.TeacherId, periodId, includeFiles: false);
 
                 int total = 0;
                 foreach (var sec in sections)

@@ -24,6 +24,8 @@ namespace ASUIPP.App.Views
             Height = screen.Height;
         }
 
+        public void RefreshReminders() => _viewModel.LoadData();
+
         private void Item_Click(object sender, MouseButtonEventArgs e)
         {
             if (sender is Border border && border.Tag is ReminderItem item)

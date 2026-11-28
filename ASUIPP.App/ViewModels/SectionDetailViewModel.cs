@@ -21,6 +21,7 @@ namespace ASUIPP.App.ViewModels
         private readonly DatabaseContext _dbContext;
         private readonly string _teacherId;
         private readonly int _sectionId;
+        private readonly int _periodId;
         private readonly WorkRepository _workRepo;
         private readonly ReferenceRepository _refRepo;
         // Добавьте в начало класса вместе с остальными свойствами:
@@ -86,7 +87,7 @@ namespace ASUIPP.App.ViewModels
             _dbContext = dbContext;
             _teacherId = teacherId;
             _sectionId = sectionId;
-            _workRepo = new WorkRepository(dbContext);
+            _periodId = new SettingsRepository(dbContext).GetActivePeriod().PeriodId;
             _workRepo = new WorkRepository(dbContext);
             _refRepo = new ReferenceRepository(dbContext);
 
@@ -137,7 +138,7 @@ namespace ASUIPP.App.ViewModels
                 LoadData();
             });
 
-            AddWorkCommand = new RelayCommand(() => AddWorkRequested?.Invoke());
+            AddWorkCommand = new RelayCommand(() => AddWorkRequested?.Invoke(), () => _periodId > 0);
 
             DeleteWorkCommand = new RelayCommand<PlannedWork>(work =>
             {
@@ -209,13 +210,13 @@ namespace ASUIPP.App.ViewModels
         }
         public string ValidatePoints(int points, string excludeWorkId = null)
         {
-            var allWorks = _workRepo.GetByTeacher(_teacherId);
+            var allWorks = _workRepo.GetByTeacherAndPeriod(_teacherId, _periodId, includeFiles: false);
             return PointsLimits.Validate(points, _sectionId, excludeWorkId, allWorks);
         }
 
         public void LoadData()
         {
-            var works = _workRepo.GetByTeacherAndSection(_teacherId, _sectionId);
+            var works = _workRepo.GetByTeacherSectionAndPeriod(_teacherId, _sectionId, _periodId);
             var sections = _refRepo.GetAllSections();
             var section = sections.FirstOrDefault(s => s.SectionId == _sectionId);
             SectionName = section != null ? $"{section.SectionId}. {section.Name}" : "Раздел";
@@ -235,7 +236,7 @@ namespace ASUIPP.App.ViewModels
                 Core.Helpers.PointsLimits.MaxPerSection);
 
             // Общий итого
-            var allWorks = _workRepo.GetByTeacher(_teacherId);
+            var allWorks = _workRepo.GetByTeacherAndPeriod(_teacherId, _periodId, includeFiles: false);
             var refRepo = new ReferenceRepository(_dbContext);
             var sectionIds = refRepo.GetAllSections().Select(s => s.SectionId).ToList();
             GrandTotal = Core.Helpers.PointsLimits.EffectiveTotal(allWorks, sectionIds);
@@ -243,10 +244,13 @@ namespace ASUIPP.App.ViewModels
 
         public void AddWork(WorkItem item, string workName, int points, DateTime? dueDate)
         {
+            if (_periodId == 0)
+                throw new InvalidOperationException("Выберите семестр для новой работы.");
             // Убрали ValidatePoints — баллы можно ставить любые
             var work = new PlannedWork
             {
                 TeacherId = _teacherId,
+                PeriodId = _periodId,
                 SectionId = _sectionId,
                 ItemId = item.ItemId,
                 WorkName = workName,

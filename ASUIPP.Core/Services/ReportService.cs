@@ -8,12 +8,13 @@ using ASUIPP.Core.Helpers;
 using ASUIPP.Core.Models;
 using OfficeOpenXml;
 using OfficeOpenXml.Style;
+using NPOI.HSSF.UserModel;
+using NPOI.SS.UserModel;
 
 namespace ASUIPP.Core.Services
 {
     public class ReportService
     {
-        private readonly DatabaseContext _dbContext;
         private readonly ReferenceRepository _refRepo;
         private readonly WorkRepository _workRepo;
         private readonly TeacherRepository _teacherRepo;
@@ -21,127 +22,124 @@ namespace ASUIPP.Core.Services
 
         public ReportService(DatabaseContext dbContext)
         {
-            _dbContext = dbContext;
             _refRepo = new ReferenceRepository(dbContext);
             _workRepo = new WorkRepository(dbContext);
             _teacherRepo = new TeacherRepository(dbContext);
             _settingsRepo = new SettingsRepository(dbContext);
         }
 
-        public string GenerateSummaryReport(string outputPath)
+        public string GenerateSummaryReport(string outputDirectory)
         {
-            var teachers = _teacherRepo.GetAll();
-            var sections = _refRepo.GetAllSections();
-            var allItems = _refRepo.GetAllWorkItems();
             var settings = _settingsRepo.GetAppSettings();
+            string department = FileHelper.SanitizeFileName(settings.DepartmentShortName);
+            string filePath = Path.Combine(outputDirectory, $"Сводный_отчёт_{department}_{DateTime.Now:yyyy-MM-dd}.xls");
+            return GenerateSummaryReport(filePath, settings.ReferenceFilePath);
+        }
 
-            using (var package = new ExcelPackage())
+        public string GenerateSummaryReport(string outputFilePath, string templatePath)
+        {
+            var period = _settingsRepo.GetActivePeriod();
+            if (period.PeriodId == 0)
+                throw new InvalidOperationException("Для сводного отчёта выберите учебный семестр.");
+            if (!File.Exists(templatePath))
+                throw new FileNotFoundException("Выберите исходную таблицу показателей в формате XLS.", templatePath);
+            if (!string.Equals(Path.GetExtension(outputFilePath), ".xls", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Сводный отчёт должен иметь расширение .xls.");
+            if (string.Equals(Path.GetFullPath(templatePath), Path.GetFullPath(outputFilePath), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Сохраните отчёт под другим именем, чтобы сохранить исходную таблицу.");
+
+            using (var source = new FileStream(templatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var workbook = new HSSFWorkbook(source))
             {
-                var ws = package.Workbook.Worksheets.Add("Сводный отчёт");
+                var sheets = ExcelImportService.GetFormSheets(workbook).ToList();
+                var first = sheets[0];
+                var itemRows = ExcelImportService.ReadReference(first, new List<Section>(), new List<WorkItem>());
+                if (itemRows.Count == 0)
+                    throw new InvalidDataException("В выбранном шаблоне отсутствуют строки показателей.");
 
-                ws.Cells[1, 1].Value = $"Сводный отчёт по кафедре \"{settings.DepartmentName}\"";
-                ws.Cells[1, 1].Style.Font.Bold = true;
-                ws.Cells[1, 1].Style.Font.Size = 14;
-                ws.Cells[2, 1].Value = $"{settings.SemesterNumber}-й семестр {settings.SemesterYear} уч. года";
-
-                int headerRow = 4;
-                ws.Cells[headerRow, 1].Value = "№";
-                ws.Cells[headerRow, 2].Value = "Виды работ";
-                ws.Cells[headerRow, 3].Value = "Баллы";
-
-                for (int t = 0; t < teachers.Count; t++)
+                var templateNames = sheets.SelectMany(sheet => sheet.GetRow(4)?.Cells ?? Enumerable.Empty<ICell>())
+                    .Where(cell => cell.ColumnIndex >= ExcelImportService.FirstTeacherColumn && cell.CellType == CellType.String)
+                    .Select(cell => cell.StringCellValue.Trim()).ToList();
+                var teachers = _teacherRepo.GetAll().OrderBy(teacher =>
                 {
-                    ws.Cells[headerRow, 4 + t].Value = teachers[t].ShortName;
-                    ws.Cells[headerRow, 4 + t].Style.TextRotation = 90;
-                    ws.Cells[headerRow, 4 + t].Style.Font.Size = 9;
+                    int index = templateNames.IndexOf(teacher.ShortName);
+                    return index < 0 ? int.MaxValue : index;
+                }).ToList();
+
+                int offset = 0;
+                ISheet continuation = sheets.Last();
+                foreach (var sheet in sheets)
+                    offset += FillTeacherColumns(sheet, itemRows, teachers, offset, period.PeriodId);
+
+                while (offset < teachers.Count)
+                {
+                    int number = workbook.NumberOfSheets;
+                    var sheet = workbook.CloneSheet(workbook.GetSheetIndex(continuation));
+                    workbook.SetSheetName(number, $"Продолжение {number}");
+                    offset += FillTeacherColumns(sheet, itemRows, teachers, offset, period.PeriodId);
                 }
 
-                var headerRange = ws.Cells[headerRow, 1, headerRow, 3 + teachers.Count];
-                headerRange.Style.Font.Bold = true;
-                headerRange.Style.Border.Bottom.Style = ExcelBorderStyle.Thin;
-                headerRange.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                var header = first.GetRow(0) ?? first.CreateRow(0);
+                (header.GetCell(4) ?? header.CreateCell(4)).SetCellValue(period.Semester);
+                (header.GetCell(8) ?? header.CreateCell(8)).SetCellValue(period.AcademicYear);
+                HSSFFormulaEvaluator.EvaluateAllFormulaCells(workbook);
 
-                int row = headerRow + 1;
-
-                var teacherWorks = new Dictionary<string, List<PlannedWork>>();
-                foreach (var teacher in teachers)
-                    teacherWorks[teacher.TeacherId] = _workRepo.GetByTeacher(teacher.TeacherId);
-
-                foreach (var section in sections)
-                {
-                    ws.Cells[row, 1].Value = $"{section.SectionId}.";
-                    ws.Cells[row, 2].Value = section.Name;
-                    ws.Cells[row, 1, row, 3 + teachers.Count].Style.Font.Bold = true;
-                    ws.Cells[row, 1, row, 3 + teachers.Count].Style.Fill.PatternType = ExcelFillStyle.Solid;
-                    ws.Cells[row, 1, row, 3 + teachers.Count].Style.Fill.BackgroundColor.SetColor(
-                        System.Drawing.Color.FromArgb(220, 230, 241));
-
-                    for (int t = 0; t < teachers.Count; t++)
-                    {
-                        var rawPoints = teacherWorks[teachers[t].TeacherId]
-                            .Where(w => w.SectionId == section.SectionId)
-                            .Sum(w => w.Points);
-                        // Лимит 50 за раздел
-                        ws.Cells[row, 4 + t].Value = Math.Min(rawPoints, PointsLimits.MaxPerSection);
-                    }
-                    row++;
-
-                    var items = allItems.Where(wi => wi.SectionId == section.SectionId)
-                        .OrderBy(wi => wi.SortOrder).ToList();
-
-                    foreach (var item in items)
-                    {
-                        ws.Cells[row, 1].Value = item.ItemId;
-                        ws.Cells[row, 2].Value = item.Name;
-                        ws.Cells[row, 3].Value = item.MaxPoints;
-                        ws.Cells[row, 3].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
-
-                        for (int t = 0; t < teachers.Count; t++)
-                        {
-                            var points = teacherWorks[teachers[t].TeacherId]
-                                .Where(w => w.SectionId == section.SectionId && w.ItemId == item.ItemId)
-                                .Sum(w => w.Points);
-                            if (points != 0)
-                                ws.Cells[row, 4 + t].Value = points;
-                        }
-                        row++;
-                    }
-                }
-
-                // Итого с лимитом 100
-                ws.Cells[row, 2].Value = "ИТОГО";
-                ws.Cells[row, 1, row, 3 + teachers.Count].Style.Font.Bold = true;
-                ws.Cells[row, 1, row, 3 + teachers.Count].Style.Font.Size = 12;
-                ws.Cells[row, 1, row, 3 + teachers.Count].Style.Border.Top.Style = ExcelBorderStyle.Double;
-
-                for (int t = 0; t < teachers.Count; t++)
-                {
-                    int totalWithLimits = 0;
-                    foreach (var section in sections)
-                    {
-                        var secSum = teacherWorks[teachers[t].TeacherId]
-                            .Where(w => w.SectionId == section.SectionId)
-                            .Sum(w => w.Points);
-                        totalWithLimits += Math.Min(secSum, PointsLimits.MaxPerSection);
-                    }
-                    ws.Cells[row, 4 + t].Value = Math.Min(totalWithLimits, PointsLimits.MaxTotal);
-                }
-
-                ws.Column(1).Width = 6;
-                ws.Column(2).Width = 55;
-                ws.Column(3).Width = 10;
-                for (int t = 0; t < teachers.Count; t++)
-                    ws.Column(4 + t).Width = 5;
-
-                ws.Cells[headerRow, 1, row, 3 + teachers.Count].Style.Border.BorderAround(ExcelBorderStyle.Thin);
-                ws.Cells[headerRow, 1, row, 3 + teachers.Count].Style.WrapText = true;
-                ws.Cells[headerRow, 1, row, 3 + teachers.Count].Style.VerticalAlignment = ExcelVerticalAlignment.Top;
-
-                var filePath = Path.Combine(outputPath,
-                    $"Сводный_отчёт_{settings.DepartmentShortName}_{DateTime.Now:yyyy-MM-dd}.xlsx");
-                package.SaveAs(new FileInfo(filePath));
-                return filePath;
+                using (var output = File.Create(outputFilePath))
+                    workbook.Write(output);
             }
+
+            return outputFilePath;
+        }
+
+        private int FillTeacherColumns(ISheet sheet, List<ExcelImportService.ItemRowData> itemRows,
+            List<Teacher> teachers, int offset, int periodId)
+        {
+            const int firstColumn = ExcelImportService.FirstTeacherColumn;
+            var nameRow = sheet.GetRow(4) ?? throw new InvalidDataException("В шаблоне отсутствует строка с ФИО преподавателей.");
+            var teacherGrid = sheet.MergedRegions.FirstOrDefault(region =>
+                region.FirstRow == 3 && region.LastRow == 3 && region.FirstColumn == firstColumn);
+            int lastColumn = teacherGrid?.LastColumn ?? (nameRow.LastCellNum - 1);
+            if (lastColumn < firstColumn)
+                throw new InvalidDataException("В шаблоне отсутствуют столбцы для преподавателей.");
+
+            var scoreRows = itemRows.ToDictionary(item => item.RowIndex);
+            int count = Math.Max(0, Math.Min(lastColumn - firstColumn + 1, teachers.Count - offset));
+            for (int column = firstColumn; column <= lastColumn; column++)
+            {
+                int index = column - firstColumn;
+                var nameCell = nameRow.GetCell(column) ?? nameRow.CreateCell(column);
+                nameCell.SetCellType(CellType.Blank);
+                var scores = Enumerable.Empty<PlannedWork>();
+                if (index < count)
+                {
+                    var teacher = teachers[offset + index];
+                    nameCell.SetCellValue(teacher.ShortName);
+                    scores = _workRepo.GetByTeacherAndPeriod(teacher.TeacherId, periodId, includeFiles: false);
+                }
+
+                var pointsByItem = scores.ToLookup(work => (work.SectionId, work.ItemId));
+                for (int rowIndex = nameRow.RowNum + 1; rowIndex <= sheet.LastRowNum; rowIndex++)
+                {
+                    var row = sheet.GetRow(rowIndex);
+                    if (row == null) continue;
+
+                    var cell = row.GetCell(column);
+                    if (scoreRows.TryGetValue(rowIndex, out var item))
+                    {
+                        int points = pointsByItem[(item.SectionId, item.ItemId)].Sum(work => work.Points);
+                        if (cell?.CellType == CellType.Formula || points == 0)
+                            cell?.SetCellType(CellType.Blank);
+                        if (points != 0)
+                            (cell ?? row.CreateCell(column)).SetCellValue(points);
+                    }
+                    else if (cell != null && cell.CellType != CellType.Formula && cell.CellType != CellType.Blank)
+                    {
+                        cell.SetCellType(CellType.Blank);
+                    }
+                }
+            }
+
+            return count;
         }
 
         public string GeneratePersonalReport(string teacherId, string outputPath)
@@ -150,7 +148,8 @@ namespace ASUIPP.Core.Services
             if (teacher == null) throw new InvalidOperationException("Преподаватель не найден.");
 
             var sections = _refRepo.GetAllSections();
-            var works = _workRepo.GetByTeacher(teacherId);
+            var period = _settingsRepo.GetActivePeriod();
+            var works = _workRepo.GetByTeacherAndPeriod(teacherId, period.PeriodId);
             var settings = _settingsRepo.GetAppSettings();
 
             using (var package = new ExcelPackage())
@@ -161,7 +160,7 @@ namespace ASUIPP.Core.Services
                 ws.Cells[1, 1].Style.Font.Bold = true;
                 ws.Cells[1, 1].Style.Font.Size = 14;
                 ws.Cells[2, 1].Value = $"Кафедра: {settings.DepartmentName}";
-                ws.Cells[3, 1].Value = $"{settings.SemesterNumber}-й семестр {settings.SemesterYear} уч. года";
+                ws.Cells[3, 1].Value = period.DisplayName;
 
                 int headerRow = 5;
                 string[] headers = { "Раздел", "Пункт", "Название работы", "Баллы", "Статус", "Дата", "Файлы" };

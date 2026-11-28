@@ -34,8 +34,8 @@ namespace ASUIPP.Core.Services
             if (teacher == null)
                 throw new InvalidOperationException("Преподаватель не найден.");
 
-            var settings = _settingsRepo.GetAppSettings();
-            var works = _workRepo.GetByTeacher(teacherId);
+            var period = _settingsRepo.GetActivePeriod();
+            var works = _workRepo.GetByTeacherAndPeriod(teacherId, period.PeriodId);
 
             // Формируем пакет
             var package = new ExportPackage
@@ -47,10 +47,10 @@ namespace ASUIPP.Core.Services
                     FullName = teacher.FullName,
                     ShortName = teacher.ShortName
                 },
-                Semester = new ExportSemester
+                Semester = period.PeriodId == 0 ? null : new ExportSemester
                 {
-                    Year = settings.SemesterYear,
-                    Number = settings.SemesterNumber
+                    Year = period.AcademicYear,
+                    Number = period.Semester
                 }
             };
 

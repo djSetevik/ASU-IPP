@@ -64,7 +64,7 @@ namespace ASUIPP.App.ViewModels
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "Выберите файл с показателями",
-                Filter = "Excel файлы (*.xls;*.xlsx)|*.xls;*.xlsx",
+                Filter = "Excel (*.xls)|*.xls",
                 CheckFileExists = true
             };
 
@@ -122,13 +122,14 @@ namespace ASUIPP.App.ViewModels
                     // Сохраняем настройки
                     _settingsRepo.Set("CurrentTeacherId", switchWindow.SelectedTeacherId);
                     _settingsRepo.Set("IsHead", switchWindow.SelectedIsHead ? "1" : "0");
-                    _settingsRepo.Set("IsFirstRun", "0");
                     _settingsRepo.Set("ReferenceFilePath", ExcelFilePath ?? "");
 
                     if (!string.IsNullOrEmpty(_importResult?.Year))
                         _settingsRepo.Set("SemesterYear", _importResult.Year);
                     if (!string.IsNullOrEmpty(_importResult?.Semester))
                         _settingsRepo.Set("SemesterNumber", _importResult.Semester);
+                    if (_importResult.PeriodId > 0)
+                        _settingsRepo.SetActivePeriod(_importResult.PeriodId);
 
                     // Обновляем IsHead у выбранного преподавателя
                     var teacher = _teacherRepo.GetById(switchWindow.SelectedTeacherId);
@@ -148,6 +149,7 @@ namespace ASUIPP.App.ViewModels
                         _teacherRepo.Update(teacher);
                     }
 
+                    _settingsRepo.Set("IsFirstRun", "0");
                     SetupCompleted?.Invoke();
                 }
             }

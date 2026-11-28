@@ -30,6 +30,7 @@ namespace ASUIPP.App.ViewModels
     {
         private readonly DatabaseContext _dbContext;
         private readonly string _teacherId;
+        private readonly int _periodId;
         private readonly WorkRepository _workRepo;
         private readonly ReferenceRepository _refRepo;
         private readonly TeacherRepository _teacherRepo;
@@ -69,6 +70,7 @@ namespace ASUIPP.App.ViewModels
         {
             _dbContext = dbContext;
             _teacherId = teacherId;
+            _periodId = new SettingsRepository(dbContext).GetActivePeriod().PeriodId;
             _workRepo = new WorkRepository(dbContext);
 
             OpenSectionCommand = new RelayCommand<SectionDisplayItem>(item =>
@@ -84,7 +86,7 @@ namespace ASUIPP.App.ViewModels
         {
             var refRepo = new ReferenceRepository(_dbContext);
             var sections = refRepo.GetAllSections();
-            var works = _workRepo.GetByTeacher(_teacherId);
+            var works = _workRepo.GetByTeacherAndPeriod(_teacherId, _periodId, includeFiles: false);
 
             var teacherRepo = new TeacherRepository(_dbContext);
             var teacher = teacherRepo.GetById(_teacherId);
@@ -119,11 +121,7 @@ namespace ASUIPP.App.ViewModels
 
         public void Refresh()
         {
-            foreach (var sec in Sections)
-            {
-                sec.TotalPoints = _workRepo.GetSectionPointsByTeacher(_teacherId, sec.SectionId);
-            }
-            GrandTotal = Sections.Sum(s => s.TotalPoints);
+            LoadData();
         }
     }
 }

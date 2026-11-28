@@ -15,6 +15,9 @@ namespace ASUIPP.App.Views
         private readonly DatabaseContext _dbContext;
         private readonly AppSettings _appSettings;
         private readonly NavigationService _nav;
+        private readonly SettingsRepository _settingsRepo;
+        private readonly AcademicPeriodRepository _periodRepo;
+        private int _activePeriodId;
 
         private SectionsViewModel _sectionsVm;
         private HeadMainViewModel _headVm;
@@ -28,17 +31,55 @@ namespace ASUIPP.App.Views
             _dbContext = dbContext;
             _appSettings = appSettings;
             _nav = new NavigationService(ContentArea);
+            _settingsRepo = new SettingsRepository(dbContext);
+            _periodRepo = new AcademicPeriodRepository(dbContext);
+            _activePeriodId = _settingsRepo.GetActivePeriod().PeriodId;
 
 
             TitleText.Text = $"АСУИПП — {(_appSettings.IsHead ? "Заведующий кафедрой" : "Преподаватель")}";
             AutoStartMenuItem.IsChecked = Helpers.AutoStartHelper.IsEnabled();
 
             LoadZoomLevel();
+            LoadPeriodChoices();
+            ShowActiveView();
+        }
 
+        private void ShowActiveView()
+        {
             if (_appSettings.IsHead)
                 ShowHeadView();
             else
                 ShowSections(_appSettings.CurrentTeacherId);
+        }
+
+        private void LoadPeriodChoices()
+        {
+            var periods = _periodRepo.GetAll();
+            if (_activePeriodId == 0 || new WorkRepository(_dbContext).HasUnassignedWorks())
+                periods.Add(new AcademicPeriod());
+            PeriodCombo.ItemsSource = periods;
+            PeriodCombo.SelectedValue = _activePeriodId;
+        }
+
+        private void Period_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            if (!(PeriodCombo.SelectedItem is AcademicPeriod period) || period.PeriodId == _activePeriodId)
+                return;
+
+            _settingsRepo.SetActivePeriod(period.PeriodId);
+            _activePeriodId = period.PeriodId;
+            ShowActiveView();
+            foreach (var window in Application.Current.Windows.OfType<ReminderWindow>())
+                window.RefreshReminders();
+        }
+
+        private void AddPeriod_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new AddPeriodWindow(_dbContext) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            LoadPeriodChoices();
+            PeriodCombo.SelectedValue = dialog.CreatedPeriodId;
         }
 
         // ── Кастомный заголовок ──
@@ -380,6 +421,7 @@ namespace ASUIPP.App.Views
             var msg = $"Импортировано архивов: {imported}";
             if (errors > 0) msg += $"\nОшибок: {errors}";
             MessageBox.Show(msg, "Импорт завершён");
+            LoadPeriodChoices();
             _headVm?.LoadTeachers();
         }
 

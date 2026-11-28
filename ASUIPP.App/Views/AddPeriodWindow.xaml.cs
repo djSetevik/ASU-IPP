@@ -17,23 +17,23 @@ namespace ASUIPP.App.Views
 
             _repo = new AcademicPeriodRepository(dbContext);
 
-            var now = DateTime.Now;
-            YearBox.Text = (now.Month >= 9 ? now.Year : now.Year - 1).ToString();
-            SemesterCombo.SelectedIndex = (now.Month >= 2 && now.Month <= 8) ? 1 : 0;
+            var current = ASUIPP.Core.Models.AcademicPeriod.Current(DateTime.Today);
+            YearBox.Text = current.YearStart.ToString();
+            SemesterCombo.SelectedIndex = current.Semester - 1;
         }
 
         private void Ok_Click(object sender, RoutedEventArgs e)
         {
             if (!int.TryParse(YearBox.Text, out var year) || year < 2000 || year > 2100)
             {
-                MessageBox.Show("Incorrect year.", "ASUIPP");
+                MessageBox.Show("Укажите корректный год начала учебного периода.", "АСУИПП");
                 return;
             }
 
             var semItem = SemesterCombo.SelectedItem as System.Windows.Controls.ComboBoxItem;
             if (semItem == null)
             {
-                MessageBox.Show("Select semester.", "ASUIPP");
+                MessageBox.Show("Выберите семестр.", "АСУИПП");
                 return;
             }
             int semester = int.Parse(semItem.Tag.ToString());

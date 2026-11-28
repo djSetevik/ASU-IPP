@@ -40,6 +40,10 @@ namespace ASUIPP.Core.Services
                 if (package?.Teacher == null)
                     throw new InvalidOperationException("Некорректный формат данных.");
 
+                var archivePeriod = AcademicPeriod.Parse(package.Semester?.Year, package.Semester?.Number.ToString());
+                int periodId = archivePeriod == null ? 0 : new AcademicPeriodRepository(_dbContext)
+                    .GetOrCreate(archivePeriod.YearStart, archivePeriod.Semester).PeriodId;
+
                 // Ищем или создаём преподавателя
                 var teacher = _teacherRepo.GetById(package.Teacher.TeacherId);
                 if (teacher == null)
@@ -72,6 +76,8 @@ namespace ASUIPP.Core.Services
 
                     if (existing != null)
                     {
+                        if (existing.PeriodId == 0)
+                            existing.PeriodId = periodId;
                         existing.SectionId = exportWork.SectionId;
                         existing.ItemId = exportWork.ItemId;
                         existing.WorkName = exportWork.WorkName;
@@ -86,6 +92,7 @@ namespace ASUIPP.Core.Services
                         {
                             WorkId = exportWork.WorkId,
                             TeacherId = package.Teacher.TeacherId,
+                            PeriodId = periodId,
                             SectionId = exportWork.SectionId,
                             ItemId = exportWork.ItemId,
                             WorkName = exportWork.WorkName,

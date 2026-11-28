@@ -71,8 +71,9 @@ namespace ASUIPP.App.ViewModels
         public void LoadData()
         {
             var workRepo = new WorkRepository(_dbContext);
-            var upcoming = workRepo.GetUpcomingByTeacher(_teacherId, 365);
-            var overdue = workRepo.GetOverdueByTeacher(_teacherId);
+            int periodId = new SettingsRepository(_dbContext).GetActivePeriod().PeriodId;
+            var upcoming = workRepo.GetUpcomingByTeacher(_teacherId, 365, periodId);
+            var overdue = workRepo.GetOverdueByTeacher(_teacherId, periodId);
 
             var all = overdue.Concat(upcoming)
                 .Where(w => w.Status != WorkStatus.Confirmed) // не показываем подтверждённые

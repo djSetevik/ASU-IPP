@@ -23,11 +23,13 @@ namespace ASUIPP.Core.Services
     {
         private readonly WorkRepository _workRepo;
         private readonly ReferenceRepository _refRepo;
+        private readonly SettingsRepository _settingsRepo;
 
         public ReminderService(DatabaseContext dbContext)
         {
             _workRepo = new WorkRepository(dbContext);
             _refRepo = new ReferenceRepository(dbContext);
+            _settingsRepo = new SettingsRepository(dbContext);
         }
 
         /// <summary>
@@ -39,8 +41,9 @@ namespace ASUIPP.Core.Services
             var sections = _refRepo.GetAllSections()
                 .ToDictionary(s => s.SectionId, s => s.Name);
 
-            var overdue = _workRepo.GetOverdueByTeacher(teacherId);
-            var upcoming = _workRepo.GetUpcomingByTeacher(teacherId, daysAhead);
+            int periodId = _settingsRepo.GetActivePeriod().PeriodId;
+            var overdue = _workRepo.GetOverdueByTeacher(teacherId, periodId);
+            var upcoming = _workRepo.GetUpcomingByTeacher(teacherId, daysAhead, periodId);
 
             var all = overdue.Concat(upcoming)
                 .GroupBy(w => w.WorkId)
@@ -66,7 +69,7 @@ namespace ASUIPP.Core.Services
         /// </summary>
         public int GetOverdueCount(string teacherId)
         {
-            return _workRepo.GetOverdueByTeacher(teacherId).Count;
+            return _workRepo.GetOverdueByTeacher(teacherId, _settingsRepo.GetActivePeriod().PeriodId).Count;
         }
     }
 }

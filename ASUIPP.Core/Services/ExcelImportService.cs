@@ -32,6 +32,7 @@ namespace ASUIPP.Core.Services
             public int ScoresCount { get; set; }
             public string Semester { get; set; }
             public string Year { get; set; }
+            public int PeriodId { get; set; }
             public List<string> Errors { get; set; } = new List<string>();
         }
 
@@ -47,9 +48,9 @@ namespace ASUIPP.Core.Services
             var teacherRepo = new TeacherRepository(_context);
             var workRepo = new WorkRepository(_context);
 
-            using (var fs = new FileStream(excelPath, FileMode.Open, FileAccess.Read))
+            using (var fs = new FileStream(excelPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var workbook = new HSSFWorkbook(fs))
             {
-                var workbook = new HSSFWorkbook(fs);
                 var sheet = workbook.GetSheetAt(0);
 
                 // ── 1. Читаем заголовок (семестр, год) ──
@@ -62,169 +63,37 @@ namespace ASUIPP.Core.Services
                     result.Year = GetCellString(yearCell);
                 }
 
-                // ── 2. Читаем ФИО преподавателей из строки 4 ──
-                var teacherRow = sheet.GetRow(4);
-                var teacherColumns = new Dictionary<int, Teacher>(); // colIndex → Teacher
+                var formPeriod = AcademicPeriod.Parse(result.Year, result.Semester);
+                if (formPeriod != null)
+                    result.PeriodId = new AcademicPeriodRepository(_context)
+                        .GetOrCreate(formPeriod.YearStart, formPeriod.Semester).PeriodId;
 
-                if (teacherRow != null)
+                var teacherColumns = new List<(ISheet Sheet, int Column, Teacher Teacher)>();
+                foreach (var form in GetFormSheets(workbook))
                 {
-                    for (int col = 3; col < teacherRow.LastCellNum; col++)
-                    {
-                        var cell = teacherRow.GetCell(col);
-                        if (cell == null) continue;
-                        var name = GetCellString(cell);
-                        if (string.IsNullOrWhiteSpace(name)) continue;
+                    var teacherRow = form.GetRow(4);
+                    if (teacherRow == null) continue;
 
-                        // Создаём или находим преподавателя
-                        var existing = teacherRepo.GetByFullName(name);
-                        if (existing == null)
+                    for (int col = FirstTeacherColumn; col < teacherRow.LastCellNum; col++)
+                    {
+                        var name = GetCellString(teacherRow.GetCell(col)).Trim();
+                        if (string.IsNullOrEmpty(name)) continue;
+
+                        var teacher = teacherRepo.GetByFullName(name);
+                        if (teacher == null)
                         {
-                            // Имя в формате "Хабаров В.И." — это уже ShortName
-                            // FullName = ShortName в данном случае
-                            existing = new Teacher
-                            {
-                                TeacherId = Guid.NewGuid().ToString(),
-                                FullName = name,
-                                ShortName = name,
-                                IsHead = false,
-                                CreatedAt = DateTime.Now
-                            };
-                            teacherRepo.Insert(existing);
+                            teacher = new Teacher { FullName = name, ShortName = name };
+                            teacherRepo.Insert(teacher);
                             result.TeachersCount++;
                         }
-                        teacherColumns[col] = existing;
+
+                        teacherColumns.Add((form, col, teacher));
                     }
                 }
 
-                // ── 3. Парсим разделы и пункты (существующая логика) ──
-                int currentSectionId = 0;
-                int sortOrder = 0;
-                int itemSortOrder = 0;
-
-                // Двухпроходный алгоритм
-                // Проход 1: собираем все разделы и пункты
                 var sections = new List<Section>();
                 var workItems = new List<WorkItem>();
-                var itemRows = new List<ItemRowData>(); // для привязки баллов
-
-                for (int rowIdx = 5; rowIdx <= sheet.LastRowNum; rowIdx++)
-                {
-                    var row = sheet.GetRow(rowIdx);
-                    if (row == null) continue;
-
-                    var cellA = GetCellString(row.GetCell(0));
-                    var cellB = GetCellString(row.GetCell(1));
-
-                    // Проверяем заголовок раздела
-                    int detectedSection = DetectSectionHeader(cellA, cellB);
-                    if (detectedSection > 0)
-                    {
-                        currentSectionId = detectedSection;
-                        var sectionName = ExtractSectionName(cellA, cellB);
-
-                        if (!sections.Any(s => s.SectionId == currentSectionId))
-                        {
-                            sections.Add(new Section
-                            {
-                                SectionId = currentSectionId,
-                                Name = sectionName,
-                                SortOrder = ++sortOrder
-                            });
-                        }
-                        itemSortOrder = 0;
-                        continue;
-                    }
-
-                    if (currentSectionId == 0) continue;
-
-                    // Строка "Итого" — конец
-                    if (cellA.ToLower().StartsWith("итого") || cellB.ToLower().StartsWith("итого"))
-                        break;
-
-                    // Определяем ItemId
-                    string itemId = null;
-                    string itemName = cellB;
-
-                    if (!string.IsNullOrEmpty(cellA))
-                    {
-                        // cellA может быть числом (1, 2, 3) или текстом (4.1, 4.2)
-                        var cleaned = cellA.Replace("\xa0", "").Trim();
-                        if (Regex.IsMatch(cleaned, @"^[\d.]+$"))
-                        {
-                            itemId = cleaned;
-                        }
-                    }
-
-                    // Подпункты: cellA пустой, cellB начинается с "-" или "а)" и т.п.
-                    if (string.IsNullOrEmpty(itemId) && !string.IsNullOrEmpty(cellB))
-                    {
-                        var trimmed = cellB.TrimStart(' ', '-', '\xa0');
-                        if (trimmed != cellB || cellB.StartsWith("     "))
-                        {
-                            // Это подпункт — генерируем ID
-                            // Берём последний основной пункт и добавляем подбукву
-                            var lastItem = workItems.LastOrDefault(w => w.SectionId == currentSectionId);
-                            if (lastItem != null)
-                            {
-                                var subCount = workItems.Count(w =>
-                                    w.SectionId == currentSectionId &&
-                                    w.ItemId.StartsWith(lastItem.ItemId.Split('.')[0]) &&
-                                    w.ItemId != lastItem.ItemId);
-
-                                var subLetters = "абвгдежзик";
-                                var subLetter = subCount < subLetters.Length
-                                    ? subLetters[subCount].ToString()
-                                    : (subCount + 1).ToString();
-
-                                var baseId = lastItem.ItemId.Contains(".")
-                                    ? lastItem.ItemId.Split('.')[0]
-                                    : lastItem.ItemId;
-                                itemId = $"{baseId}{subLetter}";
-                                itemName = cellB.Trim();
-                            }
-                        }
-                    }
-
-                    if (string.IsNullOrEmpty(itemId)) continue;
-                    if (string.IsNullOrEmpty(itemName)) continue;
-
-                    // Баллы (колонка 2)
-                    var pointsStr = CleanPoints(GetCellString(row.GetCell(2)));
-
-                    // Проверяем что это не контейнер (пункт без баллов, с подпунктами)
-                    bool isContainer = string.IsNullOrEmpty(pointsStr) && IsContainerRow(sheet, rowIdx);
-
-                    int maxPointsNumeric = ParseMaxPoints(pointsStr);
-
-                    var wi = new WorkItem
-                    {
-                        SectionId = currentSectionId,
-                        ItemId = itemId,
-                        Name = itemName.Trim(),
-                        MaxPoints = pointsStr,
-                        MaxPointsNumeric = maxPointsNumeric,
-                        SortOrder = ++itemSortOrder
-                    };
-
-                    if (!isContainer)
-                    {
-                        workItems.Add(wi);
-
-                        // Сохраняем данные строки для импорта баллов
-                        itemRows.Add(new ItemRowData
-                        {
-                            SectionId = currentSectionId,
-                            ItemId = itemId,
-                            ItemName = itemName.Trim(),
-                            RowIndex = rowIdx
-                        });
-                    }
-                    else
-                    {
-                        // Контейнер — добавляем но без баллов
-                        workItems.Add(wi);
-                    }
-                }
+                var itemRows = ReadReference(sheet, sections, workItems);
 
                 // ── 4. Сохраняем разделы и пункты в БД ──
                 foreach (var sec in sections)
@@ -244,9 +113,6 @@ namespace ASUIPP.Core.Services
 
                 foreach (var itemData in itemRows)
                 {
-                    var row = sheet.GetRow(itemData.RowIndex);
-                    if (row == null) continue;
-
                     // Находим WorkItem для получения MaxPoints
                     WorkItem wi = null;
                     foreach (var sec in sections)
@@ -261,19 +127,17 @@ namespace ASUIPP.Core.Services
 
                     int maxPerWork = wi?.MaxPointsNumeric ?? 0;
 
-                    foreach (var kvp in teacherColumns)
+                    foreach (var column in teacherColumns)
                     {
-                        int col = kvp.Key;
-                        var teacher = kvp.Value;
-
-                        var pointsCell = row.GetCell(col);
+                        var teacher = column.Teacher;
+                        var pointsCell = column.Sheet.GetRow(itemData.RowIndex)?.GetCell(column.Column);
                         if (pointsCell == null) continue;
 
                         int totalPoints = GetCellInt(pointsCell);
                         if (totalPoints == 0) continue;
 
                         // Проверяем нет ли уже работ по этому пункту
-                        var existingWorks = workRepo.GetByTeacher(teacher.TeacherId);
+                        var existingWorks = workRepo.GetByTeacherAndPeriod(teacher.TeacherId, result.PeriodId, includeFiles: false);
                         if (existingWorks.Any(w =>
                             w.SectionId == itemData.SectionId && w.ItemId == itemData.ItemId))
                             continue;
@@ -287,6 +151,7 @@ namespace ASUIPP.Core.Services
                             {
                                 WorkId = Guid.NewGuid().ToString(),
                                 TeacherId = teacher.TeacherId,
+                                PeriodId = result.PeriodId,
                                 SectionId = itemData.SectionId,
                                 ItemId = itemData.ItemId,
                                 WorkName = itemData.ItemName,
@@ -313,6 +178,151 @@ namespace ASUIPP.Core.Services
             }
 
             return result;
+        }
+
+        internal const int FirstTeacherColumn = 3;
+
+        internal static IEnumerable<ISheet> GetFormSheets(IWorkbook workbook)
+        {
+            yield return workbook.GetSheetAt(0);
+            for (int index = 1; index < workbook.NumberOfSheets; index++)
+            {
+                var sheet = workbook.GetSheetAt(index);
+                if (sheet.SheetName.StartsWith("Продолжение ", StringComparison.Ordinal))
+                    yield return sheet;
+            }
+        }
+
+        internal static List<ItemRowData> ReadReference(ISheet sheet, List<Section> sections, List<WorkItem> workItems)
+        {
+            // ── 3. Парсим разделы и пункты (существующая логика) ──
+            int currentSectionId = 0;
+            int sortOrder = 0;
+            int itemSortOrder = 0;
+
+            // Двухпроходный алгоритм
+            // Проход 1: собираем все разделы и пункты
+            var itemRows = new List<ItemRowData>(); // для привязки баллов
+
+            for (int rowIdx = 5; rowIdx <= sheet.LastRowNum; rowIdx++)
+            {
+                var row = sheet.GetRow(rowIdx);
+                if (row == null) continue;
+
+                var cellA = GetCellString(row.GetCell(0));
+                var cellB = GetCellString(row.GetCell(1));
+
+                // Проверяем заголовок раздела
+                int detectedSection = DetectSectionHeader(cellA, cellB);
+                if (detectedSection > 0)
+                {
+                    currentSectionId = detectedSection;
+                    var sectionName = ExtractSectionName(cellA, cellB);
+
+                    if (!sections.Any(s => s.SectionId == currentSectionId))
+                    {
+                        sections.Add(new Section
+                        {
+                            SectionId = currentSectionId,
+                            Name = sectionName,
+                            SortOrder = ++sortOrder
+                        });
+                    }
+                    itemSortOrder = 0;
+                    continue;
+                }
+
+                if (currentSectionId == 0) continue;
+
+                // Строка "Итого" — конец
+                if (cellA.ToLower().StartsWith("итого") || cellB.ToLower().StartsWith("итого"))
+                    break;
+
+                // Определяем ItemId
+                string itemId = null;
+                string itemName = cellB;
+
+                if (!string.IsNullOrEmpty(cellA))
+                {
+                    // cellA может быть числом (1, 2, 3) или текстом (4.1, 4.2)
+                    var cleaned = cellA.Replace("\xa0", "").Trim();
+                    if (Regex.IsMatch(cleaned, @"^[\d.]+$"))
+                    {
+                        itemId = cleaned;
+                    }
+                }
+
+                // Подпункты: cellA пустой, cellB начинается с "-" или "а)" и т.п.
+                if (string.IsNullOrEmpty(itemId) && !string.IsNullOrEmpty(cellB))
+                {
+                    var trimmed = cellB.TrimStart(' ', '-', '\xa0');
+                    if (trimmed != cellB || cellB.StartsWith("     "))
+                    {
+                        // Это подпункт — генерируем ID
+                        // Берём последний основной пункт и добавляем подбукву
+                        var lastItem = workItems.LastOrDefault(w => w.SectionId == currentSectionId);
+                        if (lastItem != null)
+                        {
+                            var subCount = workItems.Count(w =>
+                                w.SectionId == currentSectionId &&
+                                w.ItemId.StartsWith(lastItem.ItemId.Split('.')[0]) &&
+                                w.ItemId != lastItem.ItemId);
+
+                            var subLetters = "абвгдежзик";
+                            var subLetter = subCount < subLetters.Length
+                                ? subLetters[subCount].ToString()
+                                : (subCount + 1).ToString();
+
+                            var baseId = lastItem.ItemId.Contains(".")
+                                ? lastItem.ItemId.Split('.')[0]
+                                : lastItem.ItemId;
+                            itemId = $"{baseId}{subLetter}";
+                            itemName = cellB.Trim();
+                        }
+                    }
+                }
+
+                if (string.IsNullOrEmpty(itemId)) continue;
+                if (string.IsNullOrEmpty(itemName)) continue;
+
+                // Баллы (колонка 2)
+                var pointsStr = CleanPoints(GetCellString(row.GetCell(2)));
+
+                // Проверяем что это не контейнер (пункт без баллов, с подпунктами)
+                bool isContainer = string.IsNullOrEmpty(pointsStr) && IsContainerRow(sheet, rowIdx);
+
+                int maxPointsNumeric = ParseMaxPoints(pointsStr);
+
+                var wi = new WorkItem
+                {
+                    SectionId = currentSectionId,
+                    ItemId = itemId,
+                    Name = itemName.Trim(),
+                    MaxPoints = pointsStr,
+                    MaxPointsNumeric = maxPointsNumeric,
+                    SortOrder = ++itemSortOrder
+                };
+
+                if (!isContainer)
+                {
+                    workItems.Add(wi);
+
+                    // Сохраняем данные строки для импорта баллов
+                    itemRows.Add(new ItemRowData
+                    {
+                        SectionId = currentSectionId,
+                        ItemId = itemId,
+                        ItemName = itemName.Trim(),
+                        RowIndex = rowIdx
+                    });
+                }
+                else
+                {
+                    // Контейнер — добавляем но без баллов
+                    workItems.Add(wi);
+                }
+            }
+            return itemRows;
         }
 
         #region Helper methods
@@ -342,7 +352,7 @@ namespace ASUIPP.Core.Services
 
             return result;
         }
-        private class ItemRowData
+        internal class ItemRowData
         {
             public int SectionId { get; set; }
             public string ItemId { get; set; }
@@ -350,7 +360,7 @@ namespace ASUIPP.Core.Services
             public int RowIndex { get; set; }
         }
 
-        private int DetectSectionHeader(string cellA, string cellB)
+        private static int DetectSectionHeader(string cellA, string cellB)
         {
             var text = (cellA + " " + cellB).Replace('\xa0', ' ').Trim();
             var match = Regex.Match(text, @"^(\d+)\.\s+\S");
@@ -359,7 +369,7 @@ namespace ASUIPP.Core.Services
             return 0;
         }
 
-        private string ExtractSectionName(string cellA, string cellB)
+        private static string ExtractSectionName(string cellA, string cellB)
         {
             var text = string.IsNullOrEmpty(cellB)
                 ? cellA : cellB;
@@ -368,7 +378,7 @@ namespace ASUIPP.Core.Services
             return text.Trim();
         }
 
-        private bool IsContainerRow(ISheet sheet, int rowIdx)
+        private static bool IsContainerRow(ISheet sheet, int rowIdx)
         {
             // Если следующая строка — подпункт (начинается с "-" или пробелов), это контейнер
             var nextRow = sheet.GetRow(rowIdx + 1);
@@ -379,7 +389,7 @@ namespace ASUIPP.Core.Services
                    (nextB.StartsWith("-") || nextB.StartsWith(" ") || nextB.StartsWith("\xa0"));
         }
 
-        private string GetCellString(ICell cell)
+        private static string GetCellString(ICell cell)
         {
             if (cell == null) return "";
             switch (cell.CellType)
@@ -417,7 +427,7 @@ namespace ASUIPP.Core.Services
             catch { return 0; }
         }
 
-        private string CleanPoints(string raw)
+        private static string CleanPoints(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "";
             return raw.Replace("\n", "/").Replace("\r", "")
@@ -425,7 +435,7 @@ namespace ASUIPP.Core.Services
                 .TrimEnd('/');
         }
 
-        private int ParseMaxPoints(string pointsStr)
+        private static int ParseMaxPoints(string pointsStr)
         {
             if (string.IsNullOrEmpty(pointsStr)) return 0;
             // "2/4/6/15" → берём максимум
