@@ -1,5 +1,7 @@
-﻿using System;
-using System.Windows.Controls;
+﻿using System.Windows.Controls;
+using System.Windows.Input;
+using ASUIPP.App.ViewModels;
+using ASUIPP.Core.Models;
 
 namespace ASUIPP.App.Views
 {
@@ -10,29 +12,33 @@ namespace ASUIPP.App.Views
             InitializeComponent();
         }
 
-        private bool _isUpdating;
-
-        private void StatusCombo_Changed(object sender, SelectionChangedEventArgs e)
+        private void SectionPicker_Changed(object sender, SelectionChangedEventArgs e)
         {
-            if (_isUpdating) return;
-            if (e.AddedItems.Count == 0) return;
-            if (!(sender is ComboBox combo)) return;
-            if (!(combo.Tag is Core.Models.PlannedWork work)) return;
-            if (!(combo.SelectedValue is Core.Models.WorkStatus newStatus)) return;
-            if (newStatus == work.Status) return;
+            if (e.AddedItems.Count > 0 && e.AddedItems[0] is Section section &&
+                DataContext is SectionDetailViewModel viewModel)
+                viewModel.SelectSection(section.SectionId);
+        }
 
-            _isUpdating = true;
-            try
-            {
-                var vm = DataContext as ViewModels.SectionDetailViewModel;
-                vm?.ChangeWorkStatus(work.WorkId, newStatus);
-            }
-            finally
-            {
-                // Даём UI обновиться перед снятием флага
-                Dispatcher.BeginInvoke(new Action(() => _isUpdating = false),
-                    System.Windows.Threading.DispatcherPriority.Background);
-            }
+        private void WorkGrid_DoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is System.Windows.DependencyObject element &&
+                ItemsControl.ContainerFromElement(WorksGrid, element) is DataGridRow row)
+                OpenWork(row.Item);
+        }
+
+        private void WorkGrid_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && OpenWork(WorksGrid.SelectedItem))
+                e.Handled = true;
+        }
+
+        private bool OpenWork(object work)
+        {
+            if (!(DataContext is SectionDetailViewModel viewModel) || !viewModel.EditWorkCommand.CanExecute(work))
+                return false;
+
+            viewModel.EditWorkCommand.Execute(work);
+            return true;
         }
     }
 }

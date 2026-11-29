@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Добавить период" Width="350" Height="200"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
-        Background="#C0C0C0">
+        Style="{StaticResource AppWindow}" ShowInTaskbar="False">
     <Grid Margin="15">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>

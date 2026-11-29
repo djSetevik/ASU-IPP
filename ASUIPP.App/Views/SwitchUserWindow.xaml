@@ -1,8 +1,9 @@
 ﻿<Window x:Class="ASUIPP.App.Views.SwitchUserWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Сменить пользователя" Width="450" Height="380"
-        WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
+        Title="Сменить пользователя" Width="450" Height="380" MinWidth="420" MinHeight="380"
+        WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip"
+        Style="{StaticResource AppWindow}" ShowInTaskbar="False">
 
     <Grid Margin="15">
         <Grid.RowDefinitions>
@@ -29,16 +30,14 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-        <DockPanel Grid.Row="2" Margin="0,0,0,10">
-            <Button DockPanel.Dock="Left" Content="🗑 Удалить" Padding="10,4"
-                    Click="Delete_Click" Foreground="DarkRed"/>
-            <Button DockPanel.Dock="Left" Content="＋ Добавить" Padding="10,4" Margin="10,0,0,0"
-                    Click="Add_Click"/>
-            <CheckBox x:Name="IsHeadCheckBox" VerticalAlignment="Center"
-                      Content="Войти как заведующий кафедрой"
-                      HorizontalAlignment="Right"/>
-        </DockPanel>
-        
+        <WrapPanel Grid.Row="2" Margin="0,0,0,6">
+            <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                <Button Content="🗑 Удалить" Padding="10,4" Click="Delete_Click" Foreground="DarkRed"/>
+                <Button Content="＋ Добавить" Padding="10,4" Margin="10,0,0,0" Click="Add_Click"/>
+            </StackPanel>
+            <CheckBox x:Name="IsHeadCheckBox" VerticalAlignment="Center" Margin="0,0,0,4"
+                      Content="Войти как заведующий кафедрой"/>
+        </WrapPanel>
 
         <TextBlock Grid.Row="3" x:Name="InfoText" Foreground="Gray" FontSize="11"
                    TextWrapping="Wrap" Margin="0,0,0,10"/>

@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Linq;
+using System.Globalization;
 using System.Windows;
-using System.Windows.Media;
 using ASUIPP.App.Helpers;
 using ASUIPP.App.ViewModels;
 using ASUIPP.Core.Data;
@@ -19,14 +19,11 @@ namespace ASUIPP.App.Views
         private readonly AcademicPeriodRepository _periodRepo;
         private int _activePeriodId;
 
-        private SectionsViewModel _sectionsVm;
         private HeadMainViewModel _headVm;
-        private double _zoomLevel = 1.0;
 
         public MainWindow(DatabaseContext dbContext, AppSettings appSettings)
         {
             InitializeComponent();
-            Helpers.ZoomHelper.Apply(this);
 
             _dbContext = dbContext;
             _appSettings = appSettings;
@@ -36,10 +33,11 @@ namespace ASUIPP.App.Views
             _activePeriodId = _settingsRepo.GetActivePeriod().PeriodId;
 
 
-            TitleText.Text = $"АСУИПП — {(_appSettings.IsHead ? "Заведующий кафедрой" : "Преподаватель")}";
+            Title = $"АСУИПП — {(_appSettings.IsHead ? "Заведующий кафедрой" : "Преподаватель")}";
             AutoStartMenuItem.IsChecked = Helpers.AutoStartHelper.IsEnabled();
 
             LoadZoomLevel();
+            ZoomSlider.ValueChanged += ZoomSlider_Changed;
             LoadPeriodChoices();
             ShowActiveView();
         }
@@ -49,7 +47,7 @@ namespace ASUIPP.App.Views
             if (_appSettings.IsHead)
                 ShowHeadView();
             else
-                ShowSections(_appSettings.CurrentTeacherId);
+                ShowTeacherWorkspace(_appSettings.CurrentTeacherId);
         }
 
         private void LoadPeriodChoices()
@@ -82,191 +80,123 @@ namespace ASUIPP.App.Views
             PeriodCombo.SelectedValue = dialog.CreatedPeriodId;
         }
 
-        // ── Кастомный заголовок ──
-
-        private void TitleBar_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
-        {
-            if (e.ChangedButton == System.Windows.Input.MouseButton.Left)
-            {
-                if (e.ClickCount == 2)
-                    ToggleMaximize();
-                else
-                    DragMove();
-            }
-        }
-
-        private void Minimize_Click(object sender, RoutedEventArgs e)
-            => WindowState = WindowState.Minimized;
-
-        private void Maximize_Click(object sender, RoutedEventArgs e)
-            => ToggleMaximize();
-
-        private void ToggleMaximize()
-        {
-            if (WindowState == WindowState.Maximized)
-            {
-                WindowState = WindowState.Normal;
-                MaxBtn.Content = "□";
-            }
-            else
-            {
-                WindowState = WindowState.Maximized;
-                MaxBtn.Content = "❐";
-            }
-        }
-
-        private void Close_Click(object sender, RoutedEventArgs e)
-            => Hide();
-
-        private void Hide_Click(object sender, RoutedEventArgs e)
-            => Hide();
 
         // ── Масштаб ──
 
-        private void ZoomIn_Click(object sender, RoutedEventArgs e)
-            => SetZoom(_zoomLevel + 0.1);
+        private void ResetZoom_Click(object sender, RoutedEventArgs e)
+            => ZoomSlider.Value = 1.0;
 
-        private void ZoomOut_Click(object sender, RoutedEventArgs e)
-            => SetZoom(_zoomLevel - 0.1);
-
-        private void SetZoom(double level)
+        private void ZoomSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            ZoomHelper.Zoom = level;
-            _zoomLevel = ZoomHelper.Zoom;
-
-            // Применяем ко всем окнам
+            ZoomHelper.Zoom = e.NewValue;
             ZoomHelper.ApplyToAll();
-
-            ZoomLabel.Text = $"{(int)(_zoomLevel * 100)}%";
 
             try
             {
-                var settingsRepo = new SettingsRepository(_dbContext);
-                settingsRepo.Set("ZoomLevel",
-                    _zoomLevel.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                _settingsRepo.Set("ZoomLevel", ZoomHelper.Zoom.ToString(CultureInfo.InvariantCulture));
             }
             catch { }
         }
 
         private void LoadZoomLevel()
         {
+            double zoom = 1.0;
             try
             {
-                var settingsRepo = new SettingsRepository(_dbContext);
-                var saved = settingsRepo.Get("ZoomLevel");
-                if (!string.IsNullOrEmpty(saved) &&
-                    double.TryParse(saved, System.Globalization.NumberStyles.Any,
-                        System.Globalization.CultureInfo.InvariantCulture, out var level))
-                {
-                    SetZoom(level);
-                    return;
-                }
+                var saved = _settingsRepo.Get("ZoomLevel");
+                if (double.TryParse(saved, NumberStyles.Float, CultureInfo.InvariantCulture, out var level))
+                    zoom = level;
             }
             catch { }
-            SetZoom(1.0);
+            ZoomHelper.Zoom = zoom;
+            ZoomSlider.Value = ZoomHelper.Zoom;
+            ZoomHelper.ApplyToAll();
         }
 
-        // ── Режим завкафедрой ──
+        private void RibbonTab_Changed(object sender, RoutedEventArgs e)
+        {
+            if (ContentArea != null) UpdateRibbon();
+        }
+
+        private void UpdateRibbon()
+        {
+            var isDepartment = ContentArea.Content is HeadMainWindow;
+            var isWorkList = ContentArea.Content is SectionDetailView;
+            var showReports = ReportsTab.IsChecked == true;
+            RibbonTabs.Visibility = isDepartment ? Visibility.Collapsed : Visibility.Visible;
+            HeadCommands.Visibility = isDepartment ? Visibility.Visible : Visibility.Collapsed;
+            WorkCommands.Visibility = isWorkList && !showReports ? Visibility.Visible : Visibility.Collapsed;
+            ReportCommands.Visibility = !isDepartment && showReports ? Visibility.Visible : Visibility.Collapsed;
+            EditWorkMenu.Visibility = OpenFilesMenu.Visibility = DeleteWorkMenu.Visibility =
+                WorkMenuSeparator.Visibility = isWorkList ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         private void ShowHeadView()
         {
-            NavPanel.Visibility = Visibility.Collapsed;
-            ActionPanel.Visibility = Visibility.Collapsed;
             _currentViewTeacherId = null;
-
             _headVm = new HeadMainViewModel(_dbContext, _appSettings.CurrentTeacherId);
-            _headVm.GoToTeacherWorkRequested += () => ShowSections(_appSettings.CurrentTeacherId);
-            _headVm.TeacherSelected += teacherId => ShowTeacherSections(teacherId);
+            _headVm.GoToTeacherWorkRequested += () => ShowTeacherWorkspace(_appSettings.CurrentTeacherId);
+            _headVm.TeacherSelected += ShowTeacherWorkspace;
             _headVm.ImportRequested += DoImportArchives;
 
-            var view = new HeadMainWindow { DataContext = _headVm };
-            _nav.NavigateTo(view);
+            HeadCommands.DataContext = _headVm;
+            WorkCommands.DataContext = null;
+            _nav.NavigateTo(new HeadMainWindow { DataContext = _headVm });
+            HomeTab.IsChecked = true;
+            UpdateRibbon();
         }
 
-        private void ShowTeacherSections(string teacherId)
+        private void ShowTeacherWorkspace(string teacherId)
         {
-            _currentViewTeacherId = teacherId;
-            NavPanel.Visibility = Visibility.Visible;
-            ActionPanel.Visibility = Visibility.Visible;
-
-            var teacherRepo = new TeacherRepository(_dbContext);
-            var teacher = teacherRepo.GetById(teacherId);
-
-            NavPanel.Visibility = Visibility.Visible;
-            NavTitle.Text = $"Работы: {teacher?.ShortName ?? "Преподаватель"}";
-
-            _sectionsVm = new SectionsViewModel(_dbContext, teacherId);
-            _sectionsVm.SectionSelected += sectionId => ShowSectionDetail(teacherId, sectionId);
-
-            var view = new SectionsView { DataContext = _sectionsVm };
-            _nav.NavigateTo(view);
+            var first = new ReferenceRepository(_dbContext).GetAllSections().FirstOrDefault();
+            if (first == null)
+                ShowSections(teacherId);
+            else
+                ShowSectionDetail(teacherId, first.SectionId);
         }
-
-        // ── Режим преподавателя ──
 
         private void ShowSections(string teacherId)
         {
             _currentViewTeacherId = teacherId;
-            ActionPanel.Visibility = Visibility.Visible;
-
+            WorkCommands.DataContext = null;
             var vm = new SectionsViewModel(_dbContext, teacherId);
-
-            vm.SectionSelected += sectionId =>
-            {
-                ShowSectionDetail(teacherId, sectionId);
-            };
-
-            _nav.NavigateTo(new SectionsView { DataContext = vm });
-
+            vm.SectionSelected += sectionId => ShowSectionDetail(teacherId, sectionId);
+            var view = new SectionsView { DataContext = vm };
             if (_appSettings.IsHead)
-            {
-                NavPanel.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                NavPanel.Visibility = Visibility.Collapsed;
-            }
+                view.ShowBackButton(ShowHeadView);
+
+            _nav.NavigateTo(view);
+            UpdateRibbon();
         }
 
         private void ShowSectionDetail(string teacherId, int sectionId)
         {
             _currentViewTeacherId = teacherId;
-            ActionPanel.Visibility = Visibility.Visible;
-            NavPanel.Visibility = Visibility.Visible;
-
             var refRepo = new ReferenceRepository(_dbContext);
-            var section = refRepo.GetSection(sectionId);
-            NavTitle.Text = $"{sectionId}. {section?.Name ?? ""}";
-
             var vm = new SectionDetailViewModel(_dbContext, teacherId, sectionId);
+            vm.GoBackRequested += () => ShowSections(teacherId);
+            vm.SectionSelected += id => ShowSectionDetail(teacherId, id);
 
-            // Добавить работу
             vm.AddWorkRequested += () =>
             {
-                var allItems = refRepo.GetWorkItemsBySection(sectionId);
-                // Убрали фильтрацию usedIds — пункт можно использовать несколько раз
-                var picker = new WorkItemPickerWindow(allItems) { Owner = this };
+                var picker = new WorkItemPickerWindow(refRepo.GetWorkItemsBySection(sectionId)) { Owner = this };
                 if (picker.ShowDialog() == true)
                     vm.AddWork(picker.SelectedWorkItem, picker.WorkName, picker.Points, picker.DueDate);
             };
 
-            // Редактировать работу
             vm.EditWorkRequested += work =>
             {
-                var workItem = refRepo.GetWorkItem(work.SectionId, work.ItemId);
-                var allItems = refRepo.GetWorkItemsBySection(sectionId);
-                // Все пункты доступны
-                var editor = new EditWorkWindow(work, workItem, allItems) { Owner = this };
+                var editor = new EditWorkWindow(work, work.WorkItem ?? refRepo.GetWorkItem(work.SectionId, work.ItemId),
+                    refRepo.GetWorkItemsBySection(sectionId)) { Owner = this };
                 if (editor.ShowDialog() == true)
-                {
-                    vm.UpdateWork(work.WorkId, editor.EditedWorkName,
-                        editor.EditedPoints, editor.EditedDueDate, editor.EditedStatus,
-                        editor.EditedWorkItem);
-                }
+                    vm.UpdateWork(work.WorkId, editor.EditedWorkName, editor.EditedPoints, editor.EditedDueDate,
+                        editor.EditedStatus, editor.EditedWorkItem, editor.PendingAttachmentPaths);
             };
 
-            var view = new SectionDetailView { DataContext = vm };
-            _nav.NavigateTo(view);
+            WorkCommands.DataContext = vm;
+            EditWorkMenu.DataContext = OpenFilesMenu.DataContext = DeleteWorkMenu.DataContext = vm;
+            _nav.NavigateTo(new SectionDetailView { DataContext = vm });
+            UpdateRibbon();
         }
 
         // Текущий teacherId для отчётов
@@ -279,9 +209,9 @@ namespace ASUIPP.App.Views
             {
                 var dialog = new Microsoft.Win32.SaveFileDialog
                 {
-                    Title = "Save report",
+                    Title = "Сохранить индивидуальный отчёт",
                     Filter = "Excel (*.xlsx)|*.xlsx",
-                    FileName = $"Report_{DateTime.Now:yyyy-MM-dd}.xlsx"
+                    FileName = $"Индивидуальный_отчёт_{DateTime.Now:yyyy-MM-dd}.xlsx"
                 };
                 if (dialog.ShowDialog() != true) return;
 
@@ -296,11 +226,11 @@ namespace ASUIPP.App.Views
                     filePath = dialog.FileName;
                 }
 
-                var result = MessageBox.Show($"Saved:\n{filePath}\n\nOpen?", "ASUIPP", MessageBoxButton.YesNo);
+                var result = MessageBox.Show($"Отчёт сохранён.\n{filePath}\n\nОткрыть файл?", "АСУИПП", MessageBoxButton.YesNo);
                 if (result == MessageBoxResult.Yes)
                     System.Diagnostics.Process.Start(filePath);
             }
-            catch (Exception ex) { MessageBox.Show($"Error: {ex.Message}", "ASUIPP"); }
+            catch (Exception ex) { MessageBox.Show($"Не удалось сохранить отчёт.\n{ex.Message}", "АСУИПП"); }
         }
 
         private void Help_Click(object sender, RoutedEventArgs e)
@@ -335,7 +265,7 @@ namespace ASUIPP.App.Views
             {
                 var saveDialog = new Microsoft.Win32.SaveFileDialog
                 {
-                    Title = "Save archive",
+                    Title = "Сохранить архив работ",
                     Filter = "ZIP (*.zip)|*.zip",
                     FileName = $"ASUIPP_{DateTime.Now:yyyy-MM-dd}.zip"
                 };
@@ -354,42 +284,11 @@ namespace ASUIPP.App.Views
                     System.IO.File.Move(filePath, saveDialog.FileName);
                 }
 
-                MessageBox.Show($"Saved:\n{saveDialog.FileName}", "ASUIPP");
+                MessageBox.Show($"Архив сохранён.\n{saveDialog.FileName}", "АСУИПП");
             }
-            catch (Exception ex) { MessageBox.Show($"Error: {ex.Message}", "ASUIPP"); }
+            catch (Exception ex) { MessageBox.Show($"Не удалось сохранить архив.\n{ex.Message}", "АСУИПП"); }
         }
 
-        // ── Навигация ──
-
-        private void GoBackToHead_Click(object sender, RoutedEventArgs e)
-        {
-            if (_appSettings.IsHead)
-            {
-                // Проверяем откуда пришли — из SectionDetail или из TeacherSections
-                if (ContentArea.Content is SectionDetailView)
-                {
-                    // Вернуться к списку разделов
-                    if (!string.IsNullOrEmpty(_currentViewTeacherId))
-                    {
-                        if (_currentViewTeacherId == _appSettings.CurrentTeacherId)
-                            ShowSections(_currentViewTeacherId);
-                        else
-                            ShowTeacherSections(_currentViewTeacherId);
-                    }
-                }
-                else
-                {
-                    // Вернуться к списку преподавателей
-                    _headVm?.Refresh();
-                    ShowHeadView();
-                }
-            }
-            else
-            {
-                // Преподаватель — вернуться к разделам
-                ShowSections(_appSettings.CurrentTeacherId);
-            }
-        }
 
         // ── Импорт архивов ──
 

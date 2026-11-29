@@ -6,46 +6,28 @@ using ASUIPP.Core.Models;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
 using System.Linq;
 
 namespace ASUIPP.App.ViewModels
 {
-    public class StatusOption
-    {
-        public WorkStatus Value { get; set; }
-        public string DisplayName { get; set; }
-    }
-
     public class SectionDetailViewModel : ViewModelBase
     {
-        private readonly DatabaseContext _dbContext;
         private readonly string _teacherId;
         private readonly int _sectionId;
         private readonly int _periodId;
         private readonly WorkRepository _workRepo;
         private readonly ReferenceRepository _refRepo;
-        // Добавьте в начало класса вместе с остальными свойствами:
+        public int SectionId => _sectionId;
+        public IReadOnlyList<Section> Sections { get; }
+        public string TeacherName { get; }
 
-        public List<StatusOption> StatusOptions { get; } = new List<StatusOption>
+        private PlannedWork _selectedWork;
+        public PlannedWork SelectedWork
         {
-            new StatusOption { Value = WorkStatus.Planned, DisplayName = "Запланирована" },
-            new StatusOption { Value = WorkStatus.InProgress, DisplayName = "Выполняется" },
-            new StatusOption { Value = WorkStatus.Done, DisplayName = "Ожидает подтверждения" },
-            new StatusOption { Value = WorkStatus.Confirmed, DisplayName = "Подтверждена" }
-        };
-
-        // Публичный метод для вызова из code-behind:
-        public void ChangeWorkStatus(string workId, WorkStatus newStatus)
-        {
-            _workRepo.UpdateStatus(workId, newStatus);
-            LoadData();
-        }
-
-        private string _sectionName;
-        public string SectionName
-        {
-            get => _sectionName;
-            set => SetProperty(ref _sectionName, value);
+            get => _selectedWork;
+            set => SetProperty(ref _selectedWork, value);
         }
 
         private int _sectionPoints;
@@ -55,13 +37,6 @@ namespace ASUIPP.App.ViewModels
             set => SetProperty(ref _sectionPoints, value);
         }
 
-        private int _grandTotal;
-        public int GrandTotal
-        {
-            get => _grandTotal;
-            set => SetProperty(ref _grandTotal, value);
-        }
-
         public ObservableCollection<PlannedWork> Works { get; }
             = new ObservableCollection<PlannedWork>();
 
@@ -69,9 +44,7 @@ namespace ASUIPP.App.ViewModels
         public RelayCommand<PlannedWork> AttachFileCommand { get; }
         public RelayCommand<PlannedWork> DeleteWorkCommand { get; }
         public RelayCommand<PlannedWork> OpenFilesCommand { get; }
-        public RelayCommand CreateReportCommand { get; }
         public RelayCommand GoBackCommand { get; }
-        public RelayCommand<PlannedWork> ChangeStatusCommand { get; }
 
         public RelayCommand<PlannedWork> EditWorkCommand { get; }
 
@@ -79,70 +52,31 @@ namespace ASUIPP.App.ViewModels
 
         public event Action GoBackRequested;
         public event Action AddWorkRequested;
-
-        private readonly HashSet<string> _openedFolders = new HashSet<string>();
+        public event Action<int> SectionSelected;
 
         public SectionDetailViewModel(DatabaseContext dbContext, string teacherId, int sectionId)
         {
-            _dbContext = dbContext;
             _teacherId = teacherId;
             _sectionId = sectionId;
             _periodId = new SettingsRepository(dbContext).GetActivePeriod().PeriodId;
             _workRepo = new WorkRepository(dbContext);
             _refRepo = new ReferenceRepository(dbContext);
+            Sections = _refRepo.GetAllSections();
+            TeacherName = new TeacherRepository(dbContext).GetById(teacherId)?.ShortName;
 
             AttachFileCommand = new RelayCommand<PlannedWork>(work =>
             {
-                if (work == null) return;
+                var files = BrowseAttachmentFiles(Application.Current.MainWindow);
+                if (files.Length == 0) return;
 
-                var dialog = new Microsoft.Win32.OpenFileDialog
-                {
-                    Title = "Выберите подтверждающий документ",
-                    Filter = "Изображения и документы|*.jpg;*.jpeg;*.png;*.pdf|Все файлы|*.*",
-                    Multiselect = true
-                };
-
-                if (dialog.ShowDialog() != true) return;
-
-                foreach (var filePath in dialog.FileNames)
-                {
-                    var relativePath = FileHelper.CopyFileToStorage(filePath, _teacherId, work.WorkId);
-                    var af = new AttachedFile
-                    {
-                        WorkId = work.WorkId,
-                        FileName = System.IO.Path.GetFileName(relativePath),
-                        FilePath = relativePath,
-                        FileType = FileHelper.GetFileType(filePath)
-                    };
-                    _workRepo.InsertFile(af);
-                }
-
+                StoreAttachments(work, files);
                 LoadData();
-            });
-
-            ChangeStatusCommand = new RelayCommand<PlannedWork>(work =>
-            {
-                if (work == null) return;
-
-                // Циклически переключаем статус zaeb
-                WorkStatus next;
-                switch (work.Status)
-                {
-                    case WorkStatus.Planned: next = WorkStatus.InProgress; break;
-                    case WorkStatus.InProgress: next = WorkStatus.Done; break;
-                    case WorkStatus.Done: next = WorkStatus.Confirmed; break;
-                    default: next = WorkStatus.Planned; break;
-                }
-
-                _workRepo.UpdateStatus(work.WorkId, next);
-                LoadData();
-            });
+            }, work => work != null);
 
             AddWorkCommand = new RelayCommand(() => AddWorkRequested?.Invoke(), () => _periodId > 0);
 
             DeleteWorkCommand = new RelayCommand<PlannedWork>(work =>
             {
-                if (work == null) return;
                 var result = System.Windows.MessageBox.Show(
                     $"Удалить работу \"{work.WorkName}\"?",
                     "Подтверждение", System.Windows.MessageBoxButton.YesNo);
@@ -152,14 +86,11 @@ namespace ASUIPP.App.ViewModels
                     _workRepo.Delete(work.WorkId);
                     LoadData();
                 }
-            });
+            }, work => work != null);
 
             OpenFilesCommand = new RelayCommand<PlannedWork>(work =>
             {
-                if (work == null) return;
                 var dir = FileHelper.GetWorkFilesDir(_teacherId, work.WorkId);
-                if (!System.IO.Directory.Exists(dir))
-                    System.IO.Directory.CreateDirectory(dir);
 
                 var normalizedDir = System.IO.Path.GetFullPath(dir).TrimEnd('\\');
 
@@ -191,35 +122,71 @@ namespace ASUIPP.App.ViewModels
 
                 // Не найдено — открываем новое
                 System.Diagnostics.Process.Start("explorer.exe", dir);
-            });
+            }, work => work != null);
 
-            CreateReportCommand = new RelayCommand(() =>
-            {
-                System.Windows.MessageBox.Show("Генерация отчёта — в разработке", "АСУИПП");
-            });
-
-            EditWorkCommand = new RelayCommand<PlannedWork>(work =>
-            {
-                if (work != null)
-                    EditWorkRequested?.Invoke(work);
-            });
-
+            EditWorkCommand = new RelayCommand<PlannedWork>(work => EditWorkRequested?.Invoke(work), work => work != null);
             GoBackCommand = new RelayCommand(() => GoBackRequested?.Invoke());
 
             LoadData();
         }
-        public string ValidatePoints(int points, string excludeWorkId = null)
+
+        public void SelectSection(int sectionId)
         {
-            var allWorks = _workRepo.GetByTeacherAndPeriod(_teacherId, _periodId, includeFiles: false);
-            return PointsLimits.Validate(points, _sectionId, excludeWorkId, allWorks);
+            if (sectionId != _sectionId)
+                SectionSelected?.Invoke(sectionId);
+        }
+
+        internal static string[] BrowseAttachmentFiles(Window owner)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Выберите подтверждающие файлы",
+                Filter = "Изображения и документы|*.jpg;*.jpeg;*.png;*.pdf|Все файлы|*.*",
+                Multiselect = true
+            };
+            var result = owner?.IsVisible == true ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+            return result == true ? dialog.FileNames : Array.Empty<string>();
+        }
+
+        private void StoreAttachments(PlannedWork work, IEnumerable<string> paths)
+        {
+            var errors = new List<string>();
+            foreach (var path in paths)
+            {
+                try
+                {
+                    var stored = FileHelper.CopyFileToStorage(path, work.TeacherId, work.WorkId);
+                    try
+                    {
+                        _workRepo.InsertFile(new AttachedFile
+                        {
+                            WorkId = work.WorkId,
+                            FileName = Path.GetFileName(stored),
+                            FilePath = stored,
+                            FileType = FileHelper.GetFileType(path)
+                        });
+                    }
+                    catch
+                    {
+                        FileHelper.DeleteStoredFile(stored);
+                        throw;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{Path.GetFileName(path)} — {ex.Message}");
+                }
+            }
+
+            if (errors.Count > 0)
+                MessageBox.Show("Не удалось прикрепить файлы.\n\n" + string.Join("\n", errors), "АСУИПП",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         public void LoadData()
         {
+            var selectedId = SelectedWork?.WorkId;
             var works = _workRepo.GetByTeacherSectionAndPeriod(_teacherId, _sectionId, _periodId);
-            var sections = _refRepo.GetAllSections();
-            var section = sections.FirstOrDefault(s => s.SectionId == _sectionId);
-            SectionName = section != null ? $"{section.SectionId}. {section.Name}" : "Раздел";
 
             // Подгружаем WorkItem для отображения названия пункта
             foreach (var work in works)
@@ -230,23 +197,17 @@ namespace ASUIPP.App.ViewModels
             Works.Clear();
             foreach (var w in works)
                 Works.Add(w);
+            SelectedWork = works.FirstOrDefault(w => w.WorkId == selectedId);
 
             SectionPoints = System.Math.Min(
                 Works.Sum(w => w.Points),
                 Core.Helpers.PointsLimits.MaxPerSection);
-
-            // Общий итого
-            var allWorks = _workRepo.GetByTeacherAndPeriod(_teacherId, _periodId, includeFiles: false);
-            var refRepo = new ReferenceRepository(_dbContext);
-            var sectionIds = refRepo.GetAllSections().Select(s => s.SectionId).ToList();
-            GrandTotal = Core.Helpers.PointsLimits.EffectiveTotal(allWorks, sectionIds);
         }
 
         public void AddWork(WorkItem item, string workName, int points, DateTime? dueDate)
         {
             if (_periodId == 0)
                 throw new InvalidOperationException("Выберите семестр для новой работы.");
-            // Убрали ValidatePoints — баллы можно ставить любые
             var work = new PlannedWork
             {
                 TeacherId = _teacherId,
@@ -260,16 +221,12 @@ namespace ASUIPP.App.ViewModels
             };
 
             _workRepo.Insert(work);
+            SelectedWork = work;
             LoadData();
         }
 
-        public List<string> GetUsedItemIds()
-        {
-            return Works.Select(w => w.ItemId).ToList();
-        }
-
         public void UpdateWork(string workId, string workName, int points,
-            DateTime? dueDate, WorkStatus status, WorkItem newItem)
+            DateTime? dueDate, WorkStatus status, WorkItem newItem, IEnumerable<string> attachmentPaths = null)
         {
             var work = _workRepo.GetById(workId);
             if (work == null) return;
@@ -286,6 +243,8 @@ namespace ASUIPP.App.ViewModels
             }
 
             _workRepo.Update(work);
+            if (attachmentPaths != null)
+                StoreAttachments(work, attachmentPaths);
             LoadData();
         }
     }
@@ -316,7 +275,7 @@ namespace ASUIPP.App.ViewModels
 
         public void Execute(object parameter)
         {
-            if (parameter is T t)
+            if (parameter is T t && CanExecute(t))
                 _execute(t);
         }
     }

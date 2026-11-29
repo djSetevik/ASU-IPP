@@ -6,12 +6,15 @@ namespace ASUIPP.App.Helpers
 {
     public static class ZoomHelper
     {
+        public const double MinimumZoom = 0.7;
+        public const double MaximumZoom = 1.5;
+
         private static double _zoom = 1.0;
 
         public static double Zoom
         {
             get => _zoom;
-            set => _zoom = Math.Max(0.7, Math.Min(1.5, value));
+            set => _zoom = double.IsNaN(value) ? 1.0 : Math.Max(MinimumZoom, Math.Min(MaximumZoom, value));
         }
 
         /// <summary>
@@ -20,7 +23,8 @@ namespace ASUIPP.App.Helpers
         /// </summary>
         public static void Apply(Window window)
         {
-            if (window.Content is FrameworkElement root)
+            var root = window is Views.MainWindow mainWindow ? mainWindow.ZoomSurface : window.Content as FrameworkElement;
+            if (root != null)
             {
                 root.LayoutTransform = new ScaleTransform(_zoom, _zoom);
             }

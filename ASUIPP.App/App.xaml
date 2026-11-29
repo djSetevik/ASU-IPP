@@ -4,11 +4,16 @@
              xmlns:conv="clr-namespace:ASUIPP.App.Converters"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
-        <conv:StatusToStringConverter x:Key="StatusToString"/>
-        <conv:StatusToColorConverter x:Key="StatusToColor"/>
-        <conv:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
-        <conv:InvertBoolConverter x:Key="InvertBool"/>
-        <conv:DaysToReminderTextConverter x:Key="DaysToText"/>
-        <conv:DaysToReminderColorConverter x:Key="DaysToColor"/>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Resources/Styles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <conv:StatusToStringConverter x:Key="StatusToString"/>
+            <conv:StatusToColorConverter x:Key="StatusToColor"/>
+            <conv:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
+            <conv:InvertBoolConverter x:Key="InvertBool"/>
+            <conv:DaysToReminderTextConverter x:Key="DaysToText"/>
+            <conv:DaysToReminderColorConverter x:Key="DaysToColor"/>
+        </ResourceDictionary>
     </Application.Resources>
 </Application>

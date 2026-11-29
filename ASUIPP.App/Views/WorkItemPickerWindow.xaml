@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Выбор пункта работы" Width="600" Height="500"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip"
-        Background="#C0C0C0">
+        Style="{StaticResource AppWindow}" ShowInTaskbar="False">
 
     <Grid Margin="10">
         <Grid.RowDefinitions>
@@ -51,7 +51,7 @@
         <!-- Кнопки -->
         <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
             <Button Content="Добавить" Padding="20,8" Margin="0,0,10,0"
-                    x:Name="OkButton" Click="OkButton_Click" IsDefault="True"/>
+                    x:Name="OkButton" Click="OkButton_Click" IsDefault="True" Style="{StaticResource AccentButton}"/>
             <Button Content="Отмена" Padding="20,8" IsCancel="True"/>
         </StackPanel>
     </Grid>

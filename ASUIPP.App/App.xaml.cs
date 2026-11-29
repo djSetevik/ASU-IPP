@@ -44,12 +44,6 @@ namespace ASUIPP.App
                 Environment.SetEnvironmentVariable("PATH", interopPath + ";" + path);
             }
 
-            var styles = new ResourceDictionary
-            {
-                Source = new Uri("pack://application:,,,/Resources/Styles.xaml")
-            };
-            Resources.MergedDictionaries.Add(styles);
-
             _startMinimized = e.Args.Contains("--tray");
 
             _dbContext = new DatabaseContext();
@@ -162,6 +156,7 @@ namespace ASUIPP.App
                 var appSettings = settingsRepo.GetAppSettings();
 
                 var window = new MainWindow(_dbContext, appSettings);
+                MainWindow = window;
                 window.Show();
                 window.Activate();
             });
