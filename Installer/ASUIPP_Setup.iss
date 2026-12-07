@@ -41,7 +41,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [CustomMessages]
 russian.LaunchApp=Запустить {#MyAppName}
 russian.CreateDesktopIcon=Создать ярлык на рабочем столе
-russian.CreateStartup=Запускать при входе в Windows (напоминания)
+russian.CreateStartup=Запускать при входе в Windows
 russian.DotNetRequired={#MyAppName} требует .NET Framework 4.7.2 или новее.%n%nПожалуйста, установите его и повторите установку.
 
 [Tasks]

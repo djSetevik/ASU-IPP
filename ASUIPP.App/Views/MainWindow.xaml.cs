@@ -2,6 +2,7 @@
 using System.Linq;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Input;
 using ASUIPP.App.Helpers;
 using ASUIPP.App.ViewModels;
 using ASUIPP.Core.Data;
@@ -67,8 +68,6 @@ namespace ASUIPP.App.Views
             _settingsRepo.SetActivePeriod(period.PeriodId);
             _activePeriodId = period.PeriodId;
             ShowActiveView();
-            foreach (var window in Application.Current.Windows.OfType<ReminderWindow>())
-                window.RefreshReminders();
         }
 
         private void AddPeriod_Click(object sender, RoutedEventArgs e)
@@ -233,30 +232,7 @@ namespace ASUIPP.App.Views
             catch (Exception ex) { MessageBox.Show($"Не удалось сохранить отчёт.\n{ex.Message}", "АСУИПП"); }
         }
 
-        private void Help_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                var helpPath = System.IO.Path.Combine(
-                    AppDomain.CurrentDomain.BaseDirectory, "ASUIPP_Manual.docx");
-
-                if (!System.IO.File.Exists(helpPath))
-                {
-                    MessageBox.Show("Файл справки не найден.\nОжидается: " + helpPath, "АСУИПП");
-                    return;
-                }
-
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = helpPath,
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Не удалось открыть справку: {ex.Message}", "АСУИПП");
-            }
-        }
+        private void Help_Click(object sender, RoutedEventArgs e) => ApplicationCommands.Help.Execute(null, this);
 
         private void Export_Click(object sender, RoutedEventArgs e)
         {

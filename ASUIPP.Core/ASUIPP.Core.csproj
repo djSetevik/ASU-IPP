@@ -161,7 +161,6 @@
     <Compile Include="Services\ExcelImportService.cs" />
     <Compile Include="Services\ExportService.cs" />
     <Compile Include="Services\ImportService.cs" />
-    <Compile Include="Services\ReminderService.cs" />
     <Compile Include="Services\ReportService.cs" />
   </ItemGroup>
   <ItemGroup>

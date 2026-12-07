@@ -34,10 +34,12 @@
         <TextBlock Grid.Row="4" Text="{Binding StatusText}" FontSize="12"
                    Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,15"/>
 
-        <!-- Кнопка "Начать работу" -->
-        <Button Grid.Row="5" Content="Начать работу" HorizontalAlignment="Right"
-                Padding="25,8" FontSize="14"
-                Style="{StaticResource AccentButton}" Command="{Binding FinishCommand}"
-                IsEnabled="{Binding CanFinish}"/>
+        <DockPanel Grid.Row="5" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="Справка" Command="ApplicationCommands.Help"
+                    Style="{StaticResource QuietButton}" ToolTip="F1"/>
+            <Button DockPanel.Dock="Right" Content="Начать работу" Padding="25,8" FontSize="14"
+                    Style="{StaticResource AccentButton}" Command="{Binding FinishCommand}"
+                    IsEnabled="{Binding CanFinish}"/>
+        </DockPanel>
     </Grid>
 </Window>

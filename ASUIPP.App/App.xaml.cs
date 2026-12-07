@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Linq;
 using System.Windows;
+using System.Windows.Input;
 using ASUIPP.Core.Data;
 using ASUIPP.Core.Data.Repositories;
 using ASUIPP.Core.Models;
@@ -12,10 +13,32 @@ namespace ASUIPP.App
 {
     public partial class App : Application
     {
+        static App()
+        {
+            CommandManager.RegisterClassCommandBinding(typeof(Window), new CommandBinding(ApplicationCommands.Help, OpenHelp));
+        }
+
         private TaskbarIcon _trayIcon;
         private DatabaseContext _dbContext;
         private bool _startMinimized;
         private System.Threading.Mutex _mutex;
+
+        private static void OpenHelp(object sender, ExecutedRoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (!(sender is Window owner) || owner is HelpWindow) return;
+
+            var existing = owner.OwnedWindows.OfType<HelpWindow>().FirstOrDefault();
+            if (existing == null)
+            {
+                new HelpWindow { Owner = owner }.Show();
+                return;
+            }
+
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+        }
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -104,10 +127,6 @@ namespace ASUIPP.App
             openItem.Click += (s, ev) => ShowMainWindow();
             menu.Items.Add(openItem);
 
-            var reminderItem = new System.Windows.Controls.MenuItem { Header = "Напоминания" };
-            reminderItem.Click += (s, ev) => ShowReminderPanel();
-            menu.Items.Add(reminderItem);
-
             menu.Items.Add(new System.Windows.Controls.Separator());
 
             var exitItem = new System.Windows.Controls.MenuItem { Header = "Выход" };
@@ -118,7 +137,7 @@ namespace ASUIPP.App
 
             // Двойной клик — основное окно
             _trayIcon.TrayMouseDoubleClick += (s, ev) => ShowMainWindow();
-            // Одинарный левый клик — тоже основное окно (не напоминалка)
+            // Одинарный левый клик — тоже основное окно
             _trayIcon.TrayLeftMouseUp += (s, ev) => ShowMainWindow();
         }
 
@@ -159,28 +178,6 @@ namespace ASUIPP.App
                 MainWindow = window;
                 window.Show();
                 window.Activate();
-            });
-        }
-
-        public void ShowReminderPanel()
-        {
-            Dispatcher.Invoke(() =>
-            {
-                var existing = Windows.OfType<ReminderWindow>().FirstOrDefault();
-                if (existing != null)
-                {
-                    existing.Activate();
-                    return;
-                }
-
-                var settingsRepo = new SettingsRepository(_dbContext);
-                var appSettings = settingsRepo.GetAppSettings();
-
-                if (string.IsNullOrEmpty(appSettings.CurrentTeacherId))
-                    return;
-
-                var window = new ReminderWindow(_dbContext, appSettings.CurrentTeacherId);
-                window.Show();
             });
         }
 

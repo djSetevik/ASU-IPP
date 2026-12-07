@@ -12,8 +12,6 @@
             <conv:StatusToColorConverter x:Key="StatusToColor"/>
             <conv:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
             <conv:InvertBoolConverter x:Key="InvertBool"/>
-            <conv:DaysToReminderTextConverter x:Key="DaysToText"/>
-            <conv:DaysToReminderColorConverter x:Key="DaysToColor"/>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

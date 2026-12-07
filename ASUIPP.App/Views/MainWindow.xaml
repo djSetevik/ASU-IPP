@@ -86,7 +86,7 @@
                                               IsCheckable="True" Click="AutoStart_Click"/>
                                     <MenuItem Header="Сменить пользователя" Click="Logout_Click"/>
                                     <MenuItem Header="Сбросить настройки" Click="ResetSettings_Click"/>
-                                    <MenuItem Header="Справка" Click="Help_Click"/>
+                                    <MenuItem Header="Справка" InputGestureText="F1" Click="Help_Click"/>
                                 </MenuItem>
                             </Menu>
                         </Grid>

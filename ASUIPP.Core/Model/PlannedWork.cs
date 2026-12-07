@@ -31,12 +31,5 @@ namespace ASUIPP.Core.Models
             CreatedAt = DateTime.Now;
             UpdatedAt = DateTime.Now;
         }
-
-        /// <summary>
-        /// Дней до дедлайна. Отрицательное значение = просрочено.
-        /// </summary>
-        public int? DaysUntilDue => DueDate.HasValue
-            ? (int)(DueDate.Value.Date - DateTime.Today).TotalDays
-            : (int?)null;
     }
 }
